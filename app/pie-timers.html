@@ -1,0 +1,1438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pie Timers</title>
+<style>
+:root{
+  /* Layout: one column. Title row, a dial that takes every spare pixel, then a ruler and bars pinned to the bottom. */
+  --bg:#f0f2f1; --face:#dde3e3; --hub:#f0f2f1; --ink:#172026; --ink-2:#56626a; --line:#c3cbce;
+  --track:rgba(23,32,38,.07); --fill-a:.34;
+  --far:#8d9ba3; --calm:#1c7f93; --soon:#cf8600; --close:#d43d27;
+  --font:"Segoe UI Variable Display","Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#13171a; --face:#21282c; --hub:#13171a; --ink:#e8eced; --ink-2:#97a3aa; --line:#364046;
+    --track:rgba(232,236,237,.07); --fill-a:.44;
+    --far:#53616a; --calm:#41b3c7; --soon:#f2ab31; --close:#ff5b45;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#13171a; --face:#21282c; --hub:#13171a; --ink:#e8eced; --ink-2:#97a3aa; --line:#364046;
+  --track:rgba(232,236,237,.07); --fill-a:.44;
+  --far:#53616a; --calm:#41b3c7; --soon:#f2ab31; --close:#ff5b45;
+  color-scheme:dark;
+}
+
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--font);font-size:13px;line-height:1.3;
+  -webkit-user-select:none;user-select:none;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--calm);outline-offset:2px}
+[hidden]{display:none !important}
+
+[data-state="far"]{--c:var(--far)}
+[data-state="calm"]{--c:var(--calm)}
+[data-state="soon"]{--c:var(--soon)}
+[data-state="close"],[data-state="due"]{--c:var(--close)}
+
+.app{position:relative;height:100%;min-width:0;box-sizing:border-box;
+  display:flex;flex-direction:column;gap:6px;padding:10px 14px 12px}
+
+/* title row */
+/* width is set from script, same as the bars */
+.top{display:flex;align-items:center;gap:6px;min-height:30px;align-self:center;width:100%;max-width:100%}
+#open{margin-right:-10px} /* puts the + glyph, not its hover pad, on the bars' right edge */
+.top h1{flex:1;min-width:0;margin:0;font-size:15px;font-weight:600;letter-spacing:.005em;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.icon{flex:none;width:30px;height:30px;display:grid;place-items:center;border:0;border-radius:6px;
+  background:transparent;color:var(--ink-2)}
+.icon:hover{background:var(--track);color:var(--ink)}
+.icon svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#sound[aria-pressed="true"] .off,#sound[aria-pressed="false"] .on{display:none}
+.chip{flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:1px solid var(--line);background:transparent;border-radius:999px;padding:3px 9px;
+  font-size:11px;color:var(--ink-2)}
+.chip:hover{color:var(--ink);border-color:var(--ink-2)}
+
+/* dial */
+.dial{flex:1 1 0;min-height:96px;display:block;padding:0;border:0;background:transparent;cursor:default}
+.dial:not(:disabled){cursor:pointer}
+.dial svg{display:block;width:100%;height:100%}
+.face{fill:var(--face)}
+.tick{stroke:var(--line);stroke-width:1;stroke-linecap:round}
+.tick.major{stroke:var(--ink-2);stroke-width:1.4}
+#wedge{fill:var(--c);transition:fill .8s linear}
+#hand{stroke:var(--ink);stroke-width:1.6;stroke-linecap:round}
+.hub{fill:var(--hub)}
+#digits{fill:var(--ink);font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+#sub{fill:var(--ink-2);font-size:15px;font-variant-numeric:tabular-nums}
+.dial[data-state="due"] #wedge{animation:pulse 1.1s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
+
+/* bars */
+/* width is set from script to match the dial's outer tick ring */
+.bars{flex:0 1 auto;align-self:center;width:100%;max-width:100%;max-height:46%;overflow-y:auto;scrollbar-width:thin}
+.ruler{position:sticky;top:0;z-index:2;height:14px;background:var(--bg);
+  font-size:9.5px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.ruler span{position:absolute;top:0;transform:translateX(-50%);white-space:nowrap}
+.ruler span.end{transform:none;right:0}
+.list{display:flex;flex-direction:column;gap:3px;
+  background-image:linear-gradient(to right,var(--line) 1px,transparent 1px);background-repeat:repeat-x}
+.row{position:relative;flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;
+  height:22px;padding:0 7px;border:0;border-radius:4px;background:var(--track);overflow:hidden;
+  font-size:11.5px;text-align:left}
+.row:hover{box-shadow:inset 0 0 0 1px var(--ink-2)}
+.row[aria-current="true"]{box-shadow:inset 0 0 0 1.5px var(--ink);font-weight:600}
+.fill{position:absolute;left:0;top:0;bottom:0;min-width:3px;transition:width .3s linear}
+.fill::before{content:"";position:absolute;inset:0;background:var(--c);opacity:var(--fill-a)}
+.fill::after{content:"";position:absolute;right:0;top:0;bottom:0;width:2px;background:var(--c)}
+.row[data-state="due"] .fill::before{animation:pulse 1.1s ease-in-out infinite}
+.nm{position:relative;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rt{position:relative;flex:none;font-variant-numeric:tabular-nums;color:var(--ink-2)}
+.row[aria-current="true"] .rt{color:var(--ink)}
+.note{margin:5px 0 0;font-size:10.5px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.savemsg{margin:5px 0 0;font-size:10.5px;line-height:1.35;color:var(--ink-2);overflow-wrap:anywhere}
+.savemsg.bad{color:var(--close)}
+.empty{width:100%;height:32px;border:1px dashed var(--line);border-radius:6px;background:transparent;color:var(--ink-2)}
+.empty:hover{color:var(--ink);border-color:var(--ink-2)}
+
+/* panel */
+.panel{position:absolute;inset:0;z-index:5;background:var(--bg);box-sizing:border-box;padding:10px 14px 14px;
+  overflow-y:auto;display:flex;flex-direction:column;gap:8px}
+.panel-head{display:flex;align-items:center;justify-content:space-between}
+.panel h2{margin:0;font-size:15px;font-weight:600}
+.panel label{font-size:11.5px;color:var(--ink-2)}
+.panel textarea{resize:vertical;min-height:58px;padding:7px 8px;border:1px solid var(--line);border-radius:6px;
+  background:var(--track);-webkit-user-select:text;user-select:text;font-size:13px}
+.panel select{padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);max-width:100%}
+.btns{display:flex;flex-wrap:wrap;gap:6px}
+.btn{border:1px solid var(--line);background:transparent;border-radius:6px;padding:5px 11px}
+.btn:hover{border-color:var(--ink-2)}
+.btn.primary{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.hint{margin:0;font-size:11px;color:var(--ink-2)}
+#msg{margin:0;font-size:11.5px;min-height:1.3em}
+.tlist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.tlist li{display:flex;align-items:center;gap:8px;padding:2px 0 2px 2px;border-bottom:1px solid var(--line);font-size:12px}
+.tlist .when{flex:none;width:64px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.tlist .what{flex:1;min-width:0;overflow-wrap:anywhere}
+.tlist button{flex:none;width:26px;height:26px;border:0;background:transparent;border-radius:6px;color:var(--ink-2);font-size:15px;line-height:1}
+.tlist button:hover{background:var(--track);color:var(--close)}
+.set{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+
+/* tasks */
+#tasksBtn{position:relative}
+.badge{position:absolute;top:0;right:-1px;min-width:14px;height:14px;padding:0 3px;box-sizing:border-box;border-radius:7px;
+  background:var(--close);color:#fff;font-size:9.5px;font-weight:700;line-height:14px;text-align:center}
+.linkbtn{border:0;background:none;padding:0;font:inherit;color:var(--calm);text-decoration:underline;cursor:pointer}
+.tlwrap,.tform{display:flex;flex-direction:column;gap:6px}
+.tasklist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.trow{display:flex;align-items:flex-start;gap:8px;padding:7px 0;border-bottom:1px solid var(--line)}
+.tcheck{flex:none;width:22px;height:22px;margin-top:1px;padding:0;border:1.5px solid var(--ink-2);border-radius:50%;
+  background:transparent;color:transparent;display:grid;place-items:center}
+.tcheck:hover:not(:disabled),.tcheck:focus-visible{color:var(--ink-2)}
+.tcheck svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.trow.fin .tcheck{background:var(--ink-2);border-color:var(--ink-2);color:var(--bg);cursor:default}
+.trow.fin .tname{text-decoration:line-through;color:var(--ink-2)}
+.tinfo{flex:1;min-width:0}
+.tname{font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.tsub{font-size:11px;color:var(--ink-2)}
+.trow.due .tsub{color:var(--close);font-weight:600}
+.tbtn{flex:none;border:0;background:transparent;color:var(--ink-2);font-size:11.5px;padding:3px 6px;border-radius:6px}
+.tbtn:hover{background:var(--track);color:var(--ink)}
+.tform h3{margin:0;font-size:13px}
+.tform input{padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:var(--bg);font-size:13px;min-width:0;max-width:100%}
+.tform input[type=number]{width:58px}
+.tform .lab{font-size:11.5px;color:var(--ink-2);margin-bottom:4px}
+.days{display:flex;flex-wrap:wrap;gap:3px}
+.days button{width:26px;height:26px;padding:0;border:1px solid var(--line);border-radius:50%;background:transparent;font-size:11px}
+.days button[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.btn.danger{color:var(--close);border-color:var(--close)}
+.btn.sm{padding:3px 8px;font-size:11.5px}
+#taskCard{z-index:6}
+#tcList{display:flex;flex-direction:column;gap:8px}
+.tc{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-left:3px solid var(--close);border-radius:6px;background:var(--track)}
+.tc-name{font-size:15px;font-weight:700;overflow-wrap:anywhere}
+.tc-sub{font-size:11.5px;color:var(--ink-2)}
+.tc.overdue .tc-sub{color:var(--close);font-weight:600}
+.tc-hint{font-size:11px;color:var(--ink-2)}
+
+@media (prefers-reduced-motion:reduce){
+  #wedge,.fill{transition:none}
+  .dial[data-state="due"] #wedge,.row[data-state="due"] .fill::before{animation:none}
+}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <header class="top" id="top">
+    <h1 id="name">Timers</h1>
+    <button class="chip" id="unpin" type="button" hidden title="Go back to following the next timer">Back to next</button>
+    <button class="icon" id="sound" type="button" aria-pressed="true" aria-label="Chime when a timer ends" title="Chime when a timer ends">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8v4h3l4 3.5v-11L6 8H3z"/><path class="on" d="M13 7.5a3.5 3.5 0 0 1 0 5M15 5a7 7 0 0 1 0 10"/><path class="off" d="M13.5 8l4 4M17.5 8l-4 4"/></svg>
+    </button>
+    <button class="icon" id="tasksBtn" type="button" aria-label="Tasks" title="Tasks">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 5.5l1.6 1.6 2.9-3.1M3.5 12.5l1.6 1.6 2.9-3.1M10.5 5.5h6M10.5 12.5h6"/></svg>
+      <span class="badge" id="taskBadge" hidden>0</span>
+    </button>
+    <button class="icon" id="open" type="button" aria-label="Add or edit timers" title="Add or edit timers">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>
+    </button>
+  </header>
+
+  <button class="dial" id="dial" type="button" data-state="far" disabled>
+    <svg viewBox="0 0 200 200" aria-hidden="true">
+      <circle class="face" cx="100" cy="100" r="82"/>
+      <g id="ticks"></g>
+      <path id="wedge" d=""/>
+      <line id="hand" x1="100" y1="62" x2="100" y2="14"/>
+      <circle class="hub" cx="100" cy="100" r="60"/>
+      <text id="digits" x="100" y="103" text-anchor="middle" font-size="36">0:00</text>
+      <text id="sub" x="100" y="124" text-anchor="middle"></text>
+    </svg>
+  </button>
+
+  <div class="bars" id="bars">
+    <div class="ruler" id="ruler" aria-hidden="true"></div>
+    <div class="list" id="rows"></div>
+    <button class="empty" id="empty" type="button" hidden>Add timers</button>
+    <p class="note" id="note" hidden>Sample timers. Press + to add your own.</p>
+    <p class="savemsg" id="saveMsg" role="status" hidden></p>
+    <p class="savemsg" id="syncMsg" role="status" hidden></p>
+  </div>
+
+  <section class="panel" id="panel" aria-label="Add or edit timers" hidden>
+    <div class="panel-head"><h2>Timers</h2><button class="btn" id="close" type="button">Done</button></div>
+    <label for="add">Add one per line, or paste rows from Excel. Enter adds.</label>
+    <textarea id="add" rows="3" spellcheck="false" placeholder="9:30 Standup&#10;2pm Budget review&#10;25m Focus block"></textarea>
+    <div class="btns">
+      <button class="btn primary" id="addBtn" type="button">Add</button>
+      <button class="btn" id="fileBtn" type="button">Load Excel or CSV</button>
+      <input type="file" id="file" accept=".xlsx,.xlsm,.csv,.tsv,.txt" hidden>
+    </div>
+    <p class="hint">A file replaces the timers from the last file; ones you typed stay. You can also drop a file on the window. On launch, meetings.csv in the timer folder loads automatically. Done passes your list to the pop-up alerts.</p>
+    <p id="msg" role="status"></p>
+    <ul class="tlist" id="tlist"></ul>
+    <div class="set">
+      <label for="lead">Clock-time timers count down to</label>
+      <select id="lead">
+        <option value="0">the start time</option>
+        <option value="1">1 min before start</option>
+        <option value="2">2 min before start</option>
+        <option value="3">3 min before start</option>
+        <option value="5">5 min before start</option>
+        <option value="10">10 min before start</option>
+      </select>
+    </div>
+    <div class="btns"><button class="btn" id="clear" type="button">Clear all</button></div>
+    <p class="hint">Pie Timers build 2026-12-11e</p>
+  </section>
+
+  <section class="panel" id="tasksPanel" aria-label="Tasks" hidden>
+    <div class="panel-head"><h2>Tasks</h2><button class="btn" id="tasksClose" type="button">Close</button></div>
+    <div class="tlwrap" id="taskListWrap">
+      <div class="btns"><button class="btn primary" id="taskNew" type="button">New task</button></div>
+      <p class="hint" id="taskMsg" role="status"></p>
+      <p class="hint savemsg" id="taskSync" role="status"></p>
+      <ul class="tasklist" id="taskList"></ul>
+      <p class="hint" id="taskEmpty">No tasks yet. Tasks stay out of sight until they're due, then chime and pop up like meetings.</p>
+      <p class="hint">Saved in pie-tasks.csv in the timer folder.</p>
+    </div>
+    <form class="tform" id="taskForm" hidden novalidate>
+      <h3 id="taskFormTitle">New task</h3>
+      <label for="tName">Task</label>
+      <input id="tName" type="text" maxlength="80" autocomplete="off">
+      <label for="tTime">Time</label>
+      <input id="tTime" type="time" value="09:00">
+      <label for="tRepeat">Repeat</label>
+      <select id="tRepeat">
+        <option value="once">Once</option>
+        <option value="daily">Daily</option>
+        <option value="weekdays">Weekdays</option>
+        <option value="weekly">Weekly</option>
+        <option value="monthly">Monthly</option>
+        <option value="yearly">Yearly</option>
+      </select>
+      <div class="set" id="tEveryRow"><label for="tEvery">Every</label><input id="tEvery" type="number" min="1" max="99" value="1"><span id="tEveryUnit">days</span></div>
+      <div id="tDaysRow"><div class="lab">On</div><div class="days" id="tDays">
+        <button type="button" data-d="0" aria-label="Sunday">S</button><button type="button" data-d="1" aria-label="Monday">M</button><button type="button" data-d="2" aria-label="Tuesday">T</button><button type="button" data-d="3" aria-label="Wednesday">W</button><button type="button" data-d="4" aria-label="Thursday">T</button><button type="button" data-d="5" aria-label="Friday">F</button><button type="button" data-d="6" aria-label="Saturday">S</button>
+      </div></div>
+      <label for="tStart" id="tStartLabel">Starts</label>
+      <input id="tStart" type="date">
+      <p class="hint" id="tFormMsg" role="status"></p>
+      <div class="btns">
+        <button class="btn primary" type="submit">Save</button>
+        <button class="btn" id="tCancel" type="button">Cancel</button>
+        <button class="btn danger" id="tDelete" type="button" hidden>Delete</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="panel" id="taskCard" aria-label="Task due" hidden>
+    <div class="panel-head"><h2 id="tcTitle">Task due</h2><button class="btn" id="tcHide" type="button">Hide</button></div>
+    <div id="tcList"></div>
+    <p class="hint">An unhandled task reminds you again every 30 minutes.</p>
+  </section>
+</div>
+
+<script>
+(() => {
+'use strict';
+const HOUR = 3600e3, MIN = 60e3, KEY = 'pie-timers-v1';
+const $ = id => document.getElementById(id);
+const S = { timers: [], lead: 2, sound: true, pin: null, used: false };
+let seq = 0;
+const uid = () => Date.now().toString(36) + (seq++).toString(36);
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------- model ---------- */
+const targetOf = t => t.kind === 'at' ? t.start - S.lead * MIN : t.start;
+/* Alarm: rings at zero, then once a minute for REPEATS more minutes unless cleared. */
+const RING_LEN = 6, REPEATS = 5;
+const holdUntil = t => targetOf(t) + (REPEATS + 1) * MIN;
+const byTarget = (a, b) => targetOf(a) - targetOf(b);
+
+function demo(now) {
+  return [['Standup', 3 * MIN + 40e3], ['Vendor call', 12 * MIN], ['Design review', 41 * MIN],
+          ['Sprint planning', 95 * MIN], ['Budget sync', 190 * MIN]]
+    .map(([name, d]) => ({ id: uid(), name, start: now + d, kind: 'in', created: now, demo: true }));
+}
+function load() {
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) {}
+  const now = Date.now();
+  if (d && d.used) {
+    S.used = true;
+    S.lead = Number.isFinite(d.lead) ? d.lead : 2;
+    S.sound = d.sound !== false;
+    S.timers = (d.timers || []).filter(t => t && typeof t.start === 'number');
+  } else {
+    if (d) { S.sound = d.sound !== false; if (Number.isFinite(d.lead)) S.lead = d.lead; }
+    S.timers = demo(now);
+  }
+  S.timers = S.timers.filter(t => now <= holdUntil(t));
+  for (const t of S.timers) if (now >= targetOf(t)) { t.fired = true; t.rang = Math.floor((now - targetOf(t)) / MIN); }
+}
+function save() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify({ used: S.used, lead: S.lead, sound: S.sound,
+      timers: S.timers.filter(t => !t.demo) }));
+  } catch (e) {}
+}
+
+/* ---------- reading times out of text and spreadsheet cells ---------- */
+const CLOCK = /\b(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)?(?!\w)/gi;
+const DATE = /\b(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)|\b(\d{1,2})\/(\d{1,2})\/(\d{2,4})(?!\d)/;
+const DUR = /(?:\bin\s+)?\b(\d+(?:\.\d+)?)\s*(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b(?:\s*(\d+)\s*(?:minutes?|mins?|m)\b)?/i;
+
+function parseText(raw) {
+  let s = String(raw).replace(/(\d)T(\d)/g, '$1 $2');
+  const out = { time: null, dur: null, dateOnly: null, rest: '' };
+  const dm = DATE.exec(s);
+  let date = null;
+  if (dm) {
+    date = dm[1] ? { y: +dm[1], m: +dm[2] - 1, d: +dm[3] }
+                 : { y: +dm[6] < 100 ? 2000 + +dm[6] : +dm[6], m: +dm[4] - 1, d: +dm[5] };
+    s = s.replace(dm[0], ' ');
+  }
+  let rest = s, m;
+  CLOCK.lastIndex = 0;
+  while ((m = CLOCK.exec(s))) {
+    if (m[2] === undefined && !m[4]) continue;
+    const h = +m[1], mi = +(m[2] || 0);
+    if (h > 23 || mi > 59) continue;
+    if (!out.time) {
+      out.time = { h, mi, s: +(m[3] || 0), mer: m[4] ? m[4][0].toLowerCase() : null,
+                   exact: m[1].length === 2 && m[1][0] === '0' };
+    }
+    rest = rest.replace(m[0], ' ');
+  }
+  if (out.time) { if (date) out.time.date = date; }
+  else {
+    if (date) out.dateOnly = date;
+    const d = DUR.exec(s);
+    if (d) {
+      const u = d[2][0].toLowerCase(), n = parseFloat(d[1]);
+      out.dur = n * (u === 'h' ? HOUR : u === 'm' ? MIN : 1000) + (d[3] ? +d[3] * MIN : 0);
+      rest = rest.replace(d[0], ' ');
+    }
+  }
+  out.rest = rest.replace(/\s+/g, ' ').replace(/^[\s\-–—:,;|@]+|[\s\-–—:,;|@]+$/g, '')
+    .replace(/^(at|to|from|until)\s+/i, '').replace(/\s+(at|to|from|until|@)$/i, '').trim();
+  return out;
+}
+const fracToTime = f => { const s = Math.round(f * 86400) % 86400;
+  return { h: Math.floor(s / 3600), mi: Math.floor(s % 3600 / 60), s: s % 60, mer: null, exact: true }; };
+const serialToDate = n => { const d = new Date(Date.UTC(1899, 11, 30) + Math.floor(n) * 864e5);
+  return { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate() }; };
+
+/* cells: strings, or {xl:number} for a spreadsheet date/time serial. Returns {timer} | {passed:true} | null */
+function parseRow(cells, now) {
+  let time = null, dur = null, dateOnly = null, name = '';
+  for (const c of cells) {
+    if (c == null || c === '') continue;
+    if (typeof c === 'object') {
+      const n = c.xl, f = n - Math.floor(n);
+      if (n < 1) { if (!time) time = fracToTime(n); }
+      else if (f > 1e-6) { if (!time) { time = fracToTime(f); time.date = serialToDate(n); } }
+      else if (!dateOnly) dateOnly = serialToDate(n);
+      continue;
+    }
+    const r = parseText(c);
+    if (r.time && !time) time = r.time;
+    if (r.dur != null && dur == null) dur = r.dur;
+    if (r.dateOnly && !dateOnly) dateOnly = r.dateOnly;
+    if (!name && /\p{L}/u.test(r.rest)) name = r.rest;
+  }
+  if (!time && dur == null) return null;
+  name = name || 'Timer';
+  if (!time) return { timer: { id: uid(), name, start: now + dur, kind: 'in', created: now } };
+  let h = time.h;
+  if (time.mer) h = h % 12 + (time.mer === 'p' ? 12 : 0);
+  else if (!time.exact && h >= 1 && h <= 6) h += 12;
+  const d = time.date || dateOnly;
+  let at;
+  if (d) at = new Date(d.y, d.m, d.d, h, time.mi, time.s).getTime();
+  else {
+    const b = new Date(now); b.setHours(h, time.mi, time.s, 0);
+    if (b.getTime() < now - 12 * HOUR) b.setDate(b.getDate() + 1);
+    at = b.getTime();
+  }
+  if (at <= now) return { passed: true };
+  return { timer: { id: uid(), name, start: at, kind: 'at', created: now } };
+}
+
+/* CSV/TSV with quoted fields, including line breaks inside quotes (Outlook puts descriptions there). */
+function parseDelimited(text) {
+  text = text.replace(/^﻿/, '');
+  const head = text.slice(0, (text.search(/\r?\n/) + 1) || text.length);
+  const count = c => head.split(c).length;
+  const delim = [',', '\t', ';'].reduce((a, c) => count(c) > count(a) ? c : a, ',');
+  const rows = [];
+  let row = [], cur = '', q = false;
+  const endRow = () => { row.push(cur); cur = ''; if (row.some(c => c.trim())) rows.push(row); row = []; };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) {
+      if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; }
+      else cur += ch;
+    } else if (ch === '"' && !cur.trim()) { cur = ''; q = true; }
+    else if (ch === delim) { row.push(cur); cur = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; endRow(); }
+    else cur += ch;
+  }
+  endRow();
+  return rows;
+}
+/* Text files: UTF-8 if valid, otherwise the Windows-1252 that Outlook and Excel often write. */
+function decodeText(buf) {
+  const u8 = new Uint8Array(buf);
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(u8); }
+  catch (e) { return new TextDecoder('windows-1252').decode(u8); }
+}
+/* Read a file sitting next to this page. Local pages are blocked from this unless the browser
+   was started with --allow-file-access-from-files; any failure just returns null. */
+/* The pop-up script opens this page with ?data=<your timer folder>&state=<its working folder>.
+   Without them (opened some other way), both are this page's own folder. */
+const QS = new URLSearchParams(location.search);
+function folderFile(base, name) {
+  if (!base) return name;
+  try { return new URL(name, base).href; } catch (e) { return name; }
+}
+const dataFile = name => folderFile(QS.get('data') || '', name);
+const stateFile = name => folderFile(QS.get('state') || '', name);
+function readSibling(name) {
+  return new Promise(resolve => {
+    try {
+      const x = new XMLHttpRequest();
+      x.open('GET', new URL(name, location.href).href);
+      x.responseType = 'arraybuffer';
+      x.onload = () => resolve((x.status === 200 || x.status === 0) && x.response &&
+        !/html/i.test(x.getResponseHeader('content-type') || '') ? x.response : null);
+      x.onerror = x.onabort = x.ontimeout = () => resolve(null);
+      x.timeout = 4000;
+      x.send();
+    } catch (e) { resolve(null); }
+  });
+}
+
+/* Minimal .xlsx reader: unzip with the browser's own inflate, read the first sheet. No libraries. */
+async function readXlsx(buf) {
+  const u8 = new Uint8Array(buf), dv = new DataView(buf), td = new TextDecoder();
+  let e = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 66000); i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  }
+  if (e < 0) throw new Error('It is not a valid .xlsx file.');
+  const files = {};
+  let p = dv.getUint32(e + 16, true);
+  for (let i = 0, n = dv.getUint16(e + 10, true); i < n && dv.getUint32(p, true) === 0x02014b50; i++) {
+    const nl = dv.getUint16(p + 28, true), el = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true);
+    files[td.decode(u8.subarray(p + 46, p + 46 + nl))] =
+      { method: dv.getUint16(p + 10, true), size: dv.getUint32(p + 20, true), off: dv.getUint32(p + 42, true) };
+    p += 46 + nl + el + cl;
+  }
+  const get = async name => {
+    const f = files[name]; if (!f) return null;
+    const start = f.off + 30 + dv.getUint16(f.off + 26, true) + dv.getUint16(f.off + 28, true);
+    const data = u8.subarray(start, start + f.size);
+    if (f.method === 0) return td.decode(data);
+    if (typeof DecompressionStream === 'undefined') throw new Error('This browser is too old to open .xlsx. Paste the rows instead.');
+    return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+  };
+  const xml = s => new DOMParser().parseFromString(s, 'application/xml');
+  const all = (node, tag) => Array.from(node.getElementsByTagNameNS('*', tag));
+
+  // which file is the first sheet
+  let sheetPath = null, date1904 = false;
+  const wb = await get('xl/workbook.xml'), rels = await get('xl/_rels/workbook.xml.rels');
+  if (wb && rels) {
+    const wdoc = xml(wb), first = all(wdoc, 'sheet')[0];
+    date1904 = all(wdoc, 'workbookPr').some(n => /^(1|true)$/.test(n.getAttribute('date1904') || ''));
+    const rid = first && (first.getAttribute('r:id') || first.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id'));
+    const rel = all(xml(rels), 'Relationship').find(r => r.getAttribute('Id') === rid);
+    if (rel) { const t = rel.getAttribute('Target'); sheetPath = t[0] === '/' ? t.slice(1) : 'xl/' + t; }
+  }
+  if (!sheetPath || !files[sheetPath]) {
+    sheetPath = Object.keys(files).filter(k => /^xl\/worksheets\/sheet\d+\.xml$/.test(k))
+      .sort((a, b) => parseInt(a.match(/\d+/)[0]) - parseInt(b.match(/\d+/)[0]))[0];
+  }
+  if (!sheetPath) throw new Error('No worksheet found in it.');
+
+  // shared strings
+  const sst = [], sstXml = await get('xl/sharedStrings.xml');
+  if (sstXml) for (const si of all(xml(sstXml), 'si')) {
+    sst.push(all(si, 't').filter(t => t.parentNode.localName !== 'rPh').map(t => t.textContent).join(''));
+  }
+  // which cell styles are date/time formats
+  const dateStyle = [], stXml = await get('xl/styles.xml');
+  if (stXml) {
+    const sdoc = xml(stXml), custom = {};
+    for (const nf of all(sdoc, 'numFmt')) custom[nf.getAttribute('numFmtId')] = nf.getAttribute('formatCode') || '';
+    const isDate = id => {
+      if ((id >= 14 && id <= 22) || (id >= 45 && id <= 47)) return true;
+      const code = custom[id]; if (!code) return false;
+      return /[dmyhs]/i.test(code.replace(/"[^"]*"/g, '').replace(/\\./g, '')
+        .replace(/\[(?!h+\]|m+\]|s+\])[^\]]*\]/gi, ''));
+    };
+    const xfs = all(sdoc, 'cellXfs')[0];
+    if (xfs) for (const xf of all(xfs, 'xf')) dateStyle.push(isDate(+xf.getAttribute('numFmtId') || 0));
+  }
+  const col = ref => { let n = 0; for (const ch of ref) { const c = ch.charCodeAt(0); if (c < 65 || c > 90) break; n = n * 26 + c - 64; } return n - 1; };
+  const rows = [];
+  for (const r of all(xml(await get(sheetPath)), 'row')) {
+    const cells = [];
+    for (const c of all(r, 'c')) {
+      const t = c.getAttribute('t'), vn = all(c, 'v')[0], v = vn ? vn.textContent : null;
+      const i = c.getAttribute('r') ? col(c.getAttribute('r')) : cells.length;
+      let val = null;
+      if (t === 's') val = sst[+v] || '';
+      else if (t === 'inlineStr') val = all(c, 't').map(n => n.textContent).join('');
+      else if (t === 'str' || t === 'd') val = v || '';
+      else if (!t || t === 'n') {
+        if (v != null && v !== '' && dateStyle[+c.getAttribute('s') || 0]) {
+          let n = +v; if (date1904 && n >= 1) n += 1462;
+          if (n >= 0 && n < 2958466) val = { xl: n };
+        }
+      }
+      cells[i] = val;
+    }
+    rows.push(cells);
+  }
+  return rows;
+}
+
+function addRows(rows, opts = {}) {
+  const now = Date.now(), added = [], bad = [];
+  let passed = 0, dupes = 0;
+  // A file replaces the timers that came from the last file; timers typed in by hand stay.
+  const keep = S.timers.filter(t => !t.demo && !(opts.file && t.src === 'file'));
+  for (const cells of rows) {
+    const r = parseRow(cells, now);
+    if (!r) { bad.push(cells.filter(c => typeof c === 'string').join(' ').trim()); continue; }
+    if (r.passed) { passed++; continue; }
+    const t = r.timer;
+    if (t.kind === 'at' && keep.concat(added).some(k => k.kind === 'at' && k.start === t.start && k.name === t.name)) { dupes++; continue; }
+    if (opts.file) t.src = 'file';
+    added.push(t);
+  }
+  if (added.length || opts.file) { S.timers = keep.concat(added); S.pin = null; S.used = true; save(); dirty = true; }
+  return { added: added.length, passed, bad: bad.filter(Boolean), dupes };
+}
+const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+function report(r, file) {
+  const parts = [];
+  if (r.added) parts.push((file ? 'Loaded ' : 'Added ') + plural(r.added, 'timer') + '.');
+  if (r.passed) parts.push('Skipped ' + r.passed + ' already past.');
+  if (r.dupes) parts.push('Skipped ' + plural(r.dupes, 'duplicate') + '.');
+  if (!file && r.bad.length) parts.push('No time found in "' + r.bad[0] + '". Try "9:30 Standup" or "25m Focus".');
+  if (file && !r.added && !r.passed) parts.push('No start times found in ' + file + '. It needs a column of times and a column of names.');
+  $('msg').textContent = parts.join(' ');
+}
+function addFromText(text) {
+  const rows = text.split(/\r?\n/).filter(l => l.trim()).map(l => l.includes('\t') ? l.split('\t') : [l]);
+  if (!rows.length) return;
+  const r = addRows(rows);
+  report(r);
+  if (r.added) $('add').value = r.bad.join('\n');
+  refresh();
+}
+async function loadFile(file) {
+  openPanel();
+  try {
+    let rows;
+    if (/\.xls[xm]$/i.test(file.name)) rows = await readXlsx(await file.arrayBuffer());
+    else if (/\.xls$/i.test(file.name)) throw new Error('Old .xls files are not supported. Save it as .xlsx or CSV.');
+    else rows = parseDelimited(decodeText(await file.arrayBuffer()));
+    report(addRows(rows, { file: true }), file.name);
+  } catch (e) {
+    $('msg').textContent = 'Could not read ' + file.name + '. ' + (e && e.message || '');
+  }
+  refresh();
+}
+
+/* ---------- sound ---------- */
+let actx = null;
+function wake() {
+  try {
+    if (!actx) { const AC = window.AudioContext || window.webkitAudioContext; if (AC) actx = new AC(); }
+    if (actx && actx.state === 'suspended') actx.resume().catch(() => {});
+  } catch (e) {}
+}
+function chime(times) {
+  if (!S.sound || !actx || actx.state !== 'running') return null;
+  const out = actx.createGain(); out.connect(actx.destination);
+  const t0 = actx.currentTime + 0.02;
+  for (let k = 0; k < times; k++) for (const [f, d] of [[659.25, 0], [880, 0.17]]) {
+    const o = actx.createOscillator(), g = actx.createGain(), t = t0 + k * 0.95 + d;
+    o.type = 'sine'; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.22, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
+    o.connect(g).connect(out); o.start(t); o.stop(t + 0.75);
+  }
+  return out;
+}
+const ringing = new Map();
+function stopRing(id) {
+  const n = ringing.get(id);
+  if (n) { try { n.disconnect(); } catch (e) {} ringing.delete(id); }
+}
+function ring(t) {
+  stopRing(t.id);
+  const n = chime(RING_LEN);
+  if (n) ringing.set(t.id, n);
+}
+
+/* ---------- drawing ---------- */
+const C = 100, R = 82, HUB = 60;
+(function ticks() {
+  const g = $('ticks'), NS = 'http://www.w3.org/2000/svg';
+  for (let i = 0; i < 60; i++) {
+    const a = i * Math.PI / 30, major = i % 5 === 0, quarter = i % 15 === 0;
+    const r1 = quarter ? 85 : major ? 86 : 88, r2 = quarter ? 94 : major ? 92 : 90.5;
+    const l = document.createElementNS(NS, 'line');
+    l.setAttribute('x1', (C + r1 * Math.sin(a)).toFixed(2)); l.setAttribute('y1', (C - r1 * Math.cos(a)).toFixed(2));
+    l.setAttribute('x2', (C + r2 * Math.sin(a)).toFixed(2)); l.setAttribute('y2', (C - r2 * Math.cos(a)).toFixed(2));
+    l.setAttribute('class', major ? 'tick major' : 'tick');
+    g.appendChild(l);
+  }
+})();
+
+let shown = 0, goal = 0, raf = 0;
+function drawWedge(f) {
+  const a = (1 - f) * 2 * Math.PI, sx = Math.sin(a), sy = -Math.cos(a);
+  let d = '';
+  if (f >= 0.9995) d = `M${C},${C - R}A${R},${R} 0 1 1 ${C - 0.01},${C - R}Z`;
+  else if (f > 0.0005) d = `M${C},${C}L${(C + R * sx).toFixed(2)},${(C + R * sy).toFixed(2)}A${R},${R} 0 ${f > 0.5 ? 1 : 0} 1 ${C},${C - R}Z`;
+  $('wedge').setAttribute('d', d);
+  const h = $('hand');
+  h.setAttribute('x1', (C + HUB * sx).toFixed(2)); h.setAttribute('y1', (C + HUB * sy).toFixed(2));
+  h.setAttribute('x2', (C + (R + 4) * sx).toFixed(2)); h.setAttribute('y2', (C + (R + 4) * sy).toFixed(2));
+}
+function setFrac(f) {
+  goal = f;
+  if (reduced || Math.abs(goal - shown) < 0.004) { shown = goal; drawWedge(shown); return; }
+  if (raf) return;
+  const step = () => {
+    shown += (goal - shown) * 0.16;
+    if (Math.abs(goal - shown) < 0.002) { shown = goal; raf = 0; } else raf = requestAnimationFrame(step);
+    drawWedge(shown);
+  };
+  raf = requestAnimationFrame(step);
+}
+
+const stateOf = rem => rem <= 0 ? 'due' : rem <= 5 * MIN ? 'close' : rem <= 15 * MIN ? 'soon' : rem <= HOUR ? 'calm' : 'far';
+function fmtBig(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  if (s > 3600) { const m = Math.ceil(s / 60); return Math.floor(m / 60) + 'h ' + String(m % 60).padStart(2, '0') + 'm'; }
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+function fmtSmall(ms) {
+  if (ms <= 0) return 'now';
+  if (ms < MIN) return '<1m';
+  const m = Math.ceil(ms / MIN);
+  return m >= 60 ? Math.floor(m / 60) + 'h' + (m % 60 ? ' ' + (m % 60) + 'm' : '') : m + 'm';
+}
+const clock = ms => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const setText = (el, v) => { if (el.textContent !== v) el.textContent = v; };
+const setAttr = (el, k, v) => { if (el.getAttribute(k) !== v) el.setAttribute(k, v); };
+
+function autoFocus(sorted, now) {
+  const due = sorted.filter(t => now >= targetOf(t));
+  return due.length ? due[due.length - 1] : sorted[0] || null;
+}
+
+let rowSig = '', rulerSig = '';
+const rowEls = new Map();
+function render(now) {
+  const sorted = S.timers.slice().sort(byTarget);
+  const auto = autoFocus(sorted, now);
+  let f = S.pin && sorted.find(t => t.id === S.pin);
+  if (!f || f === auto) { S.pin = null; f = auto; }
+
+  // dial
+  const dial = $('dial');
+  if (f) {
+    const rem = targetOf(f) - now, st = stateOf(rem);
+    setText($('name'), f.name);
+    setAttr(dial, 'data-state', st);
+    dial.disabled = st !== 'due';
+    setFrac(st === 'due' ? 1 : Math.min(1, rem / HOUR));
+    const big = st === 'due' ? 'Now' : fmtBig(rem);
+    setText($('digits'), big);
+    setAttr($('digits'), 'font-size', big.length >= 7 ? '25' : big.length >= 6 ? '29' : '36');
+    setText($('sub'), st === 'due' ? 'tap to clear' : clock(f.start));
+    setAttr(dial, 'aria-label', st === 'due' ? f.name + ' is due. Clear it.' : f.name + ', ' + fmtSmall(rem) + ' left');
+    const title = big + ' ' + f.name;
+    if (!handoff && document.title !== title) document.title = title;
+  } else {
+    setText($('name'), 'No timers');
+    setAttr(dial, 'data-state', 'far'); dial.disabled = true;
+    setFrac(0); setText($('digits'), '0:00'); setAttr($('digits'), 'font-size', '36'); setText($('sub'), '');
+    if (!handoff && document.title !== 'Pie Timers') document.title = 'Pie Timers';
+  }
+  $('unpin').hidden = !S.pin;
+  $('empty').hidden = sorted.length > 0;
+  $('ruler').hidden = sorted.length === 0;
+  $('note').hidden = !sorted.some(t => t.demo);
+
+  // shared scale for every bar: the longest countdown, never less than an hour
+  let scale = HOUR;
+  for (const t of sorted) scale = Math.max(scale, targetOf(t) - t.created);
+
+  const sig = Math.round(scale / 1000) + '';
+  if (sig !== rulerSig) {
+    rulerSig = sig;
+    const steps = [5, 10, 15, 30, 60, 120, 180, 240, 360, 720, 1440].map(m => m * MIN);
+    const step = steps.find(s => scale / s <= 5) || 2880 * MIN;
+    const ruler = $('ruler'); ruler.textContent = '';
+    for (let k = 1; k * step <= scale + 1; k++) {
+      const pos = k * step / scale * 100, el = document.createElement('span');
+      el.textContent = step < HOUR ? (k * step / MIN) + 'm' : (k * step / HOUR) + 'h';
+      if (pos > 95) el.className = 'end'; else el.style.left = pos + '%';
+      ruler.appendChild(el);
+    }
+    $('rows').style.backgroundSize = (step / scale * 100) + '% 100%';
+  }
+
+  // rows
+  const ids = sorted.map(t => t.id).join(',');
+  if (ids !== rowSig) {
+    rowSig = ids;
+    const box = $('rows'); box.textContent = ''; rowEls.clear();
+    for (const t of sorted) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'row'; b.dataset.id = t.id;
+      b.innerHTML = '<span class="fill"></span><span class="nm"></span><span class="rt"></span>';
+      b.children[1].textContent = t.name;
+      b.title = t.name + ' at ' + clock(t.start);
+      box.appendChild(b); rowEls.set(t.id, b);
+    }
+  }
+  for (const t of sorted) {
+    const b = rowEls.get(t.id), rem = targetOf(t) - now, st = stateOf(rem);
+    const w = (st === 'due' ? 100 : Math.max(0, Math.min(1, rem / scale)) * 100).toFixed(2) + '%';
+    if (b.children[0].style.width !== w) b.children[0].style.width = w;
+    setAttr(b, 'data-state', st);
+    setAttr(b, 'aria-current', String(f === t));
+    setText(b.children[2], fmtSmall(rem));
+  }
+}
+
+function tick() {
+  const now = Date.now();
+  let changed = false;
+  for (const t of S.timers.slice()) {
+    if (now > holdUntil(t)) { stopRing(t.id); S.timers.splice(S.timers.indexOf(t), 1); changed = true; continue; }
+    const over = now - targetOf(t);
+    if (over < 0) continue;
+    const slot = Math.floor(over / MIN);
+    if (!t.fired) { t.fired = true; t.rang = slot; S.pin = null; ring(t); changed = true; }
+    else if (slot > (t.rang || 0) && slot <= REPEATS) { t.rang = slot; ring(t); changed = true; }
+  }
+  if (changed) save();
+  render(now);
+  tasksTick(now);
+}
+function refresh() { tick(); if (!$('panel').hidden) renderList(); }
+
+/* ---------- panel ---------- */
+function renderList() {
+  const ul = $('tlist'); ul.textContent = '';
+  for (const t of S.timers.slice().sort(byTarget)) {
+    const li = document.createElement('li');
+    li.innerHTML = '<span class="when"></span><span class="what"></span><button type="button" aria-label="Remove">×</button>';
+    li.children[0].textContent = clock(t.start);
+    li.children[1].textContent = t.name;
+    li.children[2].setAttribute('aria-label', 'Remove ' + t.name);
+    li.children[2].dataset.id = t.id;
+    ul.appendChild(li);
+  }
+}
+function openPanel() { if ($('panel').hidden) dirty = retrySave; $('panel').hidden = false; $('lead').value = String(S.lead); renderList(); }
+function closePanel() {
+  $('panel').hidden = true; $('msg').textContent = '';
+  if (dirty) { dirty = false; exportList(); }
+}
+function removeTimer(id) {
+  stopRing(id);
+  S.timers = S.timers.filter(t => t.id !== id);
+  if (S.pin === id) S.pin = null;
+  S.used = true; save(); dirty = true; refresh();
+}
+
+/* ---------- handing the list to the pop-up script ----------
+   On this PC a page can't write files (downloads always ask where to save, direct file access is
+   blocked). So on Done the page puts the list in its window title for a moment. PieTimers-Popup.ps1
+   reads the title, writes pie-timers-list.csv itself, and confirms in pie-timers-ack.txt, which the
+   page reads back the same way it reads meetings.csv.
+   Title format: "Saving timers... #PTL1#<id>#name|yyyyMMddHHmmss|lead;name|...".
+   In names, % # | ; are escaped as %25 %23 %7C %3B. */
+let dirty = false;
+let retrySave = false;   // the last hand-off wasn't confirmed: the next Done tries again
+let handoff = null;      // the hand-off waiting for the script's confirmation
+const handoffQueue = []; // one at a time: the title holds one message
+let handoffSeq = 0;
+const pad2 = n => String(n).padStart(2, '0');
+const compactStamp = ms => { const d = new Date(ms);
+  return '' + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + pad2(d.getHours()) + pad2(d.getMinutes()) + pad2(d.getSeconds()); };
+const escField = v => String(v).replace(/[\r\n\t]+/g, ' ').replace(/%/g, '%25').replace(/#/g, '%23').replace(/\|/g, '%7C').replace(/;/g, '%3B');
+let saveMsgTimer = 0;
+function saveMsg(text, bad) {
+  const el = $('saveMsg');
+  el.textContent = text; el.classList.toggle('bad', !!bad); el.hidden = false;
+  clearTimeout(saveMsgTimer);
+  saveMsgTimer = setTimeout(() => { el.hidden = true; }, bad ? 60000 : 8000);
+}
+// kind: 'list' or 'tasks'. A newer hand-off of the same kind replaces one still waiting in the queue.
+function queueHandoff(kind, makeTitle, onOk, onFail) {
+  for (let i = handoffQueue.length - 1; i >= 0; i--) if (handoffQueue[i].kind === kind) handoffQueue.splice(i, 1);
+  handoffQueue.push({ kind, makeTitle, onOk, onFail });
+  if (!handoff) nextHandoff();
+}
+function nextHandoff() {
+  handoff = handoffQueue.shift() || null;
+  if (!handoff) { tick(); return; }
+  handoff.id = Date.now().toString(36) + (handoffSeq++ % 36).toString(36);
+  handoff.until = Date.now() + 20000;
+  document.title = handoff.makeTitle(handoff.id);
+  setTimeout(pollAck, 1000);
+}
+function pollAck() {
+  const h = handoff;
+  if (!h) return;
+  readSibling(stateFile('pie-timers-ack.txt')).then(buf => {
+    if (handoff !== h) return;
+    const got = buf ? decodeText(buf).trim() : '';
+    if (got === h.id) { handoff = null; try { h.onOk(); } catch (e) {} nextHandoff(); }
+    else if (Date.now() > h.until) { handoff = null; try { h.onFail(); } catch (e) {} nextHandoff(); }
+    else setTimeout(pollAck, 1000);
+  });
+}
+function exportList() {
+  saveMsg('Saving the list for the pop-up alerts...');
+  queueHandoff('list', id => {
+    const rows = S.timers.filter(t => !t.demo).sort(byTarget)
+      .map(t => [escField(t.name.slice(0, 80)), compactStamp(t.start), t.kind === 'at' ? S.lead : 0].join('|'));
+    return 'Saving timers... #PTL1#' + id + '#' + rows.join(';');
+  }, () => { retrySave = false; saveMsg('Saved for the pop-up alerts.'); },
+     () => { retrySave = true;
+       saveMsg('The pop-up script did not pick up the list. Is it running? Start it with your Pie Timers shortcut, then click + and Done again.', true); });
+}
+
+/* ---------- tasks: scheduling (pure functions, no page access) ---------- */
+const DAYN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const REPEAT_LABEL = { once: 'Once', daily: 'Daily', weekdays: 'Weekdays', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly' };
+const tPad = n => String(n).padStart(2, '0');
+const ymd = d => d.getFullYear() + '-' + tPad(d.getMonth() + 1) + '-' + tPad(d.getDate());
+function parseYmd(s) {
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(String(s || '').trim());
+  return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
+}
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const dayNum = d => Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5);  // DST-safe day index
+const dimOf = (y, m) => new Date(y, m + 1, 0).getDate();
+const atTime = (d, mins) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(mins / 60), mins % 60).getTime();
+const startOfDay = ms => { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); };
+
+// Does task t fall on calendar day d?
+function occursOn(t, d) {
+  const s = parseYmd(t.start);
+  if (!s) return false;
+  const dn = dayNum(d), sn = dayNum(s);
+  if (dn < sn) return false;
+  const every = Math.max(1, parseInt(t.every, 10) || 1);
+  switch (t.repeat) {
+    case 'once': return dn === sn;
+    case 'daily': return (dn - sn) % every === 0;
+    case 'weekdays': { const w = d.getDay(); return w >= 1 && w <= 5; }
+    case 'weekly': {
+      const days = t.days && t.days.length ? t.days : [s.getDay()];
+      if (!days.includes(d.getDay())) return false;
+      const wk = n => Math.floor((n + 4) / 7);   // day 0 (1 Jan 1970) was a Thursday; weeks start on Sunday
+      return (wk(dn) - wk(sn)) % every === 0;
+    }
+    case 'monthly': {
+      const months = (d.getFullYear() - s.getFullYear()) * 12 + d.getMonth() - s.getMonth();
+      return months % every === 0 && d.getDate() === Math.min(s.getDate(), dimOf(d.getFullYear(), d.getMonth()));
+    }
+    case 'yearly': {
+      const years = d.getFullYear() - s.getFullYear();
+      return years % every === 0 && d.getMonth() === s.getMonth()
+        && d.getDate() === Math.min(s.getDate(), dimOf(d.getFullYear(), d.getMonth()));
+    }
+  }
+  return false;
+}
+function nextOcc(t, from) {        // first occurrence on or after `from`
+  let d = from;
+  for (let i = 0; i < 4000; i++, d = addDays(d, 1)) if (occursOn(t, d)) return d;
+  return null;
+}
+function prevOcc(t, to, floor) {   // latest occurrence on or before `to`, not before `floor`
+  const stop = dayNum(floor);
+  let d = to;
+  for (let i = 0; i < 4000 && dayNum(d) >= stop; i++, d = addDays(d, -1)) if (occursOn(t, d)) return d;
+  return null;
+}
+
+/* The task's current instance, To Do style: every occurrence whose time has passed and that
+   wasn't marked done or skipped collapses into one entry.
+   kind: 'due' (today, time passed), 'overdue' (from an earlier day), 'today' (later today),
+         'later' (a future day), 'finished' (a one-time task that's done), 'bad' (no start date).
+   date: the instance's day. since: the earliest unhandled day. alertFrom: when it alerts
+   (its due time, or the end of a snooze). */
+function taskState(t, now) {
+  const start = parseYmd(t.start);
+  if (!start) return { kind: 'bad' };
+  const doneD = parseYmd(t.done);
+  const from = doneD && dayNum(doneD) >= dayNum(start) ? addDays(doneD, 1) : start;
+  const first = nextOcc(t, from);
+  if (!first) return { kind: 'finished' };
+  const today = startOfDay(now);
+  let L = dayNum(first) <= dayNum(today) ? prevOcc(t, today, first) : null;
+  if (L && dayNum(L) === dayNum(today) && atTime(L, t.time) > now) {
+    L = dayNum(today) > dayNum(first) ? prevOcc(t, addDays(today, -1), first) : null;
+  }
+  if (L) {
+    const due = atTime(L, t.time);
+    return { kind: dayNum(L) < dayNum(today) ? 'overdue' : 'due', date: L, since: first,
+             alertFrom: t.snooze > due ? t.snooze : due };
+  }
+  return { kind: dayNum(first) === dayNum(today) ? 'today' : 'later', date: first, since: first,
+           alertFrom: atTime(first, t.time) };
+}
+
+function ordinal(n) { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
+function repeatLabel(t) {
+  const n = Math.max(1, parseInt(t.every, 10) || 1), s = parseYmd(t.start);
+  switch (t.repeat) {
+    case 'once': return 'Once';
+    case 'daily': return n > 1 ? 'Every ' + n + ' days' : 'Daily';
+    case 'weekdays': return 'Weekdays';
+    case 'weekly': {
+      const days = (t.days && t.days.length ? t.days : s ? [s.getDay()] : []).slice().sort();
+      return (n > 1 ? 'Every ' + n + ' weeks' : 'Weekly') + ' on ' + days.map(i => DAYN[i]).join(', ');
+    }
+    case 'monthly': return (n > 1 ? 'Every ' + n + ' months' : 'Monthly') + (s ? ' on the ' + ordinal(s.getDate()) : '');
+    case 'yearly': return (n > 1 ? 'Every ' + n + ' years' : 'Yearly')
+      + (s ? ' on ' + s.toLocaleDateString([], { month: 'short', day: 'numeric' }) : '');
+  }
+  return '';
+}
+
+/* ---- reading the tasks file the script writes (and that people may edit in Excel) ---- */
+function parseTaskTime(v) {
+  const m = /(\d{1,2})(?::(\d{2}))?(?::\d{2})?\s*(?:([ap])\.?\s*m?\.?)?/i.exec(String(v || ''));
+  if (!m || (!m[2] && !m[3])) return null;
+  let h = +m[1]; const mi = +(m[2] || 0);
+  if (h > 23 || mi > 59) return null;
+  if (m[3]) h = h % 12 + (m[3].toLowerCase() === 'p' ? 12 : 0);
+  return h * 60 + mi;
+}
+function parseTaskDate(v) {
+  v = String(v || '').trim();
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(v);
+  if (m) return ymd(new Date(+m[1], +m[2] - 1, +m[3]));
+  m = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/.exec(v);
+  if (m) return ymd(new Date(+m[3] < 100 ? 2000 + +m[3] : +m[3], +m[1] - 1, +m[2]));
+  return '';
+}
+function parseTaskStamp(v) {
+  const d = parseYmd(parseTaskDate(v));
+  if (!d) return 0;
+  const t = parseTaskTime(String(v).replace(/^\S+\s*/, ''));
+  return t == null ? 0 : atTime(d, t);
+}
+function parseRepeat(v) {
+  v = String(v || '').toLowerCase();
+  if (/weekday/.test(v)) return 'weekdays';
+  if (/day|daily/.test(v)) return 'daily';
+  if (/week/.test(v)) return 'weekly';
+  if (/month/.test(v)) return 'monthly';
+  if (/year|annual/.test(v)) return 'yearly';
+  return 'once';
+}
+function parseDays(v) {
+  const out = [];
+  for (const m of String(v || '').toLowerCase().matchAll(/sun|mon|tue|wed|thu|fri|sat/g)) {
+    const i = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(m[0]);
+    if (!out.includes(i)) out.push(i);
+  }
+  return out.sort();
+}
+// rows: arrays of cells, first row is the header. Returns tasks, or null if this isn't a tasks file.
+function tasksFromRows(rows, makeId) {
+  if (!rows.length) return null;
+  const head = rows[0].map(c => String(c).trim().toLowerCase());
+  const col = (...names) => head.findIndex(h => names.includes(h));
+  const c = { name: col('name', 'task'), time: col('time'), repeat: col('repeat'), every: col('every'),
+              days: col('days', 'on'), start: col('starts', 'start'), done: col('done through', 'done'),
+              snooze: col('snoozed until', 'snooze'), id: col('id') };
+  if (c.name < 0 || c.time < 0 || c.start < 0) return null;
+  const out = [];
+  for (const r of rows.slice(1)) {
+    const name = String(r[c.name] || '').trim(), time = parseTaskTime(r[c.time]), start = parseTaskDate(r[c.start]);
+    if (!name || time == null || !start) continue;
+    out.push({
+      id: (c.id >= 0 && String(r[c.id] || '').trim()) || makeId(),
+      name: name.slice(0, 80), time, start,
+      repeat: c.repeat >= 0 ? parseRepeat(r[c.repeat]) : 'once',
+      every: c.every >= 0 ? Math.max(1, parseInt(r[c.every], 10) || 1) : 1,
+      days: c.days >= 0 ? parseDays(r[c.days]) : [],
+      done: c.done >= 0 ? parseTaskDate(r[c.done]) : '',
+      snooze: c.snooze >= 0 ? parseTaskStamp(r[c.snooze]) : 0
+    });
+  }
+  return out;
+}
+
+/* ---------- tasks: state, saving, alarms and screens ----------
+   Tasks stay out of sight until they're due. They're kept in localStorage and, through the
+   pop-up script, in pie-tasks.csv in the timer folder (the file wins at launch once a save has
+   been confirmed, so edits made in Excel are picked up). */
+const TKEY = 'pie-tasks-v1';
+const TASK_REPEAT = 30 * MIN;   // a task left unhandled reminds again every 30 minutes
+const T = { tasks: [], synced: true, sentSig: '', state: {}, computedAt: 0, day: -1, retryAt: 0,
+            loaded: false, editing: null, undo: null };
+const taskFired = {};
+let taskCardHidden = false, cardSig = '';
+
+function loadTasksLocal() {
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem(TKEY) || 'null'); } catch (e) {}
+  if (d && Array.isArray(d.tasks)) { T.tasks = d.tasks; T.synced = d.synced !== false; T.sentSig = d.sentSig || ''; }
+}
+function saveTasksLocal() {
+  try { localStorage.setItem(TKEY, JSON.stringify({ tasks: T.tasks, synced: T.synced, sentSig: T.sentSig })); } catch (e) {}
+}
+function computeTasks(now) {
+  T.state = {};
+  for (const t of T.tasks) T.state[t.id] = taskState(t, now);
+  T.computedAt = now; T.day = dayNum(new Date(now));
+}
+const isDue = st => !!st && (st.kind === 'due' || st.kind === 'overdue');
+const fmtMins = mins => clock(atTime(new Date(), mins));
+const shortDate = d => d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+const stampMin = ms => { const d = new Date(ms); return ymd(d) + ' ' + tPad(d.getHours()) + ':' + tPad(d.getMinutes()); };
+function stateLabel(t, st, now) {
+  if (!st) return '';
+  if (isDue(st) && st.alertFrom > now) return 'Snoozed until ' + clock(st.alertFrom);
+  switch (st.kind) {
+    case 'overdue': return 'Overdue since ' + shortDate(st.since);
+    case 'due': return 'Due ' + fmtMins(t.time);
+    case 'today': return 'Today ' + fmtMins(t.time);
+    case 'later': return shortDate(st.date) + ', ' + fmtMins(t.time);
+    case 'finished': return 'Done';
+  }
+  return 'Needs a start date';
+}
+
+/* ---- saving through the pop-up script ----
+   Title: "Saving tasks... #PTT1#<id>#<tasks>#<alerts>"
+   tasks:  name|time|repeat|every|days|starts|done through|snoozed until|id  (joined with ;)
+   alerts: id|name|yyyyMMddHHmmss|label   (today's unhandled tasks; the script pops up at that time
+           and every 30 minutes after until the task is handled) */
+function taskAlerts() {
+  const out = [];
+  for (const t of T.tasks) {
+    const st = T.state[t.id];
+    if (!st || !(isDue(st) || st.kind === 'today')) continue;
+    out.push([t.id, t.name, compactStamp(st.alertFrom),
+      st.kind === 'overdue' ? 'overdue since ' + shortDate(st.since) : 'due at ' + fmtMins(t.time)].map(escField).join('|'));
+  }
+  return out;
+}
+const alertSig = () => taskAlerts().join(';');
+function taskDefRow(t) {
+  return [t.name, fmtMins(t.time), REPEAT_LABEL[t.repeat] || 'Once', t.every || 1, (t.days || []).map(i => DAYN[i]).join(' '),
+          t.start, t.done || '', t.snooze ? stampMin(t.snooze) : '', t.id].map(escField).join('|');
+}
+const tasksPending = () => (handoff && handoff.kind === 'tasks') || handoffQueue.some(h => h.kind === 'tasks');
+// Saving status for tasks: in the task list when it's open, otherwise under the bars.
+let syncTimer = 0;
+function syncNote(text, bad) {
+  const inPanel = !$('tasksPanel').hidden, el = inPanel ? $('taskSync') : $('syncMsg');
+  el.textContent = text; el.classList.toggle('bad', !!bad); el.hidden = false;
+  if (!inPanel) { clearTimeout(syncTimer); syncTimer = setTimeout(() => { el.hidden = true; }, bad ? 60000 : 8000); }
+}
+// show: report "Saving..." and "saved" (changes you make); automatic re-sends only report a failure.
+function sendTasks(show) {
+  T.retryAt = Date.now() + 10 * MIN;   // automatic re-sends wait at least this long
+  let sig = '';
+  if (show) syncNote('Saving tasks for the pop-up alerts...');
+  queueHandoff('tasks', id => { sig = alertSig(); return 'Saving tasks... #PTT1#' + id + '#' + T.tasks.map(taskDefRow).join(';') + '#' + sig; },
+    () => { T.synced = true; T.sentSig = sig; saveTasksLocal(); if (show) syncNote('Tasks saved for the pop-up alerts.'); },
+    () => { T.synced = false; saveTasksLocal();
+            syncNote('The pop-up script did not pick up your tasks. Is it running? Tasks still chime here.', true); });
+}
+function tasksChanged() {
+  computeTasks(Date.now());
+  T.synced = false; saveTasksLocal();
+  sendTasks(true);
+  cardSig = '';
+  if (!$('tasksPanel').hidden) renderTaskList(Date.now());
+  checkTaskAlarms(Date.now());
+  renderBadge();
+}
+
+/* ---- actions ---- */
+function taskNote(text, withUndo) {
+  const els = [$('taskMsg')];
+  if ($('tasksPanel').hidden) els.push($('saveMsg'));
+  for (const el of els) {
+    el.textContent = text;
+    if (withUndo && T.undo) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'linkbtn'; b.textContent = 'Undo'; b.onclick = undoTask;
+      el.append(' ', b);
+    }
+  }
+  if ($('tasksPanel').hidden) {
+    const el = $('saveMsg');
+    el.classList.remove('bad'); el.hidden = false;
+    clearTimeout(saveMsgTimer); saveMsgTimer = setTimeout(() => { el.hidden = true; }, 10000);
+  }
+}
+function taskAct(id, how, mins) {
+  const t = T.tasks.find(x => x.id === id);
+  if (!t) return;
+  const st = T.state[id] || taskState(t, Date.now());
+  if (st.kind === 'finished' || st.kind === 'bad') return;
+  T.undo = { id, before: { ...t } };
+  if (how === 'snooze') t.snooze = Date.now() + mins * MIN;
+  else { if (st.date) t.done = ymd(st.date); t.snooze = 0; }
+  stopRing('task');
+  tasksChanged();
+  const what = how === 'done' ? 'Done' : 'Snoozed ' + (mins >= 60 ? '1 hour' : mins + ' min');
+  taskNote(what + ': ' + t.name + '.', true);
+}
+function undoTask() {
+  const u = T.undo;
+  if (!u) return;
+  T.undo = null;
+  if (u.deleted) T.tasks.splice(Math.min(u.index, T.tasks.length), 0, u.before);
+  else if (u.added) T.tasks = T.tasks.filter(x => x.id !== u.id);
+  else { const i = T.tasks.findIndex(x => x.id === u.id); if (i >= 0) T.tasks[i] = u.before; }
+  tasksChanged();
+  taskNote('Undone.');
+}
+function deleteTask(id) {
+  const i = T.tasks.findIndex(x => x.id === id);
+  if (i < 0) return;
+  const t = T.tasks[i];
+  T.undo = { id, before: t, deleted: true, index: i };
+  T.tasks.splice(i, 1);
+  tasksChanged();
+  taskNote('Deleted: ' + t.name + '.', true);
+}
+
+/* ---- alarms: chime and task card ---- */
+const dueNow = now => T.tasks.filter(t => { const st = T.state[t.id]; return isDue(st) && now >= st.alertFrom; });
+function checkTaskAlarms(now) {
+  let fire = false;
+  for (const t of dueNow(now)) {
+    const st = T.state[t.id], key = t.id + '|' + st.alertFrom, k = Math.floor((now - st.alertFrom) / TASK_REPEAT);
+    if (!(key in taskFired) || k > taskFired[key]) { taskFired[key] = k; fire = true; }
+  }
+  if (fire) {
+    taskCardHidden = false; cardSig = '';
+    stopRing('task');
+    const n = chime(RING_LEN);
+    if (n) ringing.set('task', n);
+  }
+  renderTaskCard(now);
+}
+function renderTaskCard(now) {
+  const due = dueNow(now), show = due.length > 0 && !taskCardHidden;
+  $('taskCard').hidden = !show;
+  if (!show) { cardSig = ''; return; }
+  const sig = due.map(t => t.id + stateLabel(t, T.state[t.id], now)).join('|');
+  if (sig === cardSig) return;
+  cardSig = sig;
+  setText($('tcTitle'), due.length === 1 ? 'Task due' : due.length + ' tasks due');
+  const box = $('tcList');
+  box.textContent = '';
+  for (const t of due) {
+    const st = T.state[t.id], div = document.createElement('div');
+    div.className = 'tc' + (st.kind === 'overdue' ? ' overdue' : '');
+    div.dataset.id = t.id;
+    div.innerHTML = '<div class="tc-name"></div><div class="tc-sub"></div>'
+      + '<div class="btns">'
+      + '<button class="btn primary" type="button" data-act="snooze" data-m="9" data-open="tasks" title="Snooze 9 minutes and open the task list">Snooze</button>'
+      + '<button class="btn" type="button" data-act="snooze" data-m="30" title="Snooze 30 minutes">30m</button>'
+      + '<button class="btn" type="button" data-act="snooze" data-m="60" title="Snooze 1 hour">1h</button></div>'
+      + '<div class="tc-hint">Check it off in the task list when it\'s done.</div>';
+    div.children[0].textContent = t.name;
+    div.children[1].textContent = stateLabel(t, st, now) + ' · ' + repeatLabel(t);
+    box.appendChild(div);
+  }
+}
+function renderBadge() {
+  const n = T.tasks.filter(t => isDue(T.state[t.id])).length, b = $('taskBadge');
+  setText(b, String(n));
+  b.hidden = n === 0;
+  setAttr($('tasksBtn'), 'aria-label', n ? 'Tasks, ' + n + ' due' : 'Tasks');
+}
+function tasksTick(now) {
+  const stale = T.day !== dayNum(new Date(now)) || now - T.computedAt > 60000
+    || T.tasks.some(t => { const st = T.state[t.id]; return st && st.kind === 'today' && st.alertFrom <= now; });
+  if (stale) {
+    computeTasks(now);
+    if (T.loaded && !tasksPending() && now >= T.retryAt && alertSig() !== T.sentSig) sendTasks();
+    if (!$('tasksPanel').hidden && $('taskForm').hidden) renderTaskList(now);
+    renderBadge();
+  }
+  checkTaskAlarms(now);
+}
+
+/* ---- Tasks panel ---- */
+function openTasks() {
+  computeTasks(Date.now());
+  $('tasksPanel').hidden = false;
+  $('taskMsg').textContent = '';
+  $('taskSync').textContent = tasksPending() ? 'Saving tasks for the pop-up alerts...' : '';
+  $('taskSync').classList.remove('bad');
+  showTaskForm(null, false);
+  renderTaskList(Date.now());
+}
+function renderTaskList(now) {
+  const ul = $('taskList');
+  ul.textContent = '';
+  const rank = { overdue: 0, due: 1, today: 2, later: 3, finished: 4, bad: 5 };
+  const list = T.tasks.slice().sort((a, b) => {
+    const sa = T.state[a.id] || { kind: 'bad' }, sb = T.state[b.id] || { kind: 'bad' };
+    return rank[sa.kind] - rank[sb.kind] || (sa.alertFrom || 0) - (sb.alertFrom || 0) || a.name.localeCompare(b.name);
+  });
+  for (const t of list) {
+    const st = T.state[t.id], li = document.createElement('li');
+    li.className = 'trow' + (isDue(st) ? ' due' : '') + (st && st.kind === 'finished' ? ' fin' : '');
+    li.dataset.id = t.id;
+    li.innerHTML = '<button class="tcheck" type="button" data-act="done"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg></button>'
+      + '<div class="tinfo"><div class="tname"></div><div class="tsub"></div></div>'
+      + '<button class="tbtn" type="button" data-act="edit">Edit</button>';
+    li.querySelector('.tname').textContent = t.name;
+    li.querySelector('.tsub').textContent = stateLabel(t, st, now) + ' · ' + repeatLabel(t);
+    const chk = li.querySelector('.tcheck');
+    chk.setAttribute('aria-label', st && st.kind === 'finished' ? t.name + ' is done' : 'Mark ' + t.name + ' done');
+    chk.title = st && st.kind === 'finished' ? 'Done' : 'Mark done';
+    if (st && (st.kind === 'finished' || st.kind === 'bad')) chk.disabled = true;
+    li.querySelector('.tbtn').setAttribute('aria-label', 'Edit ' + t.name);
+    ul.appendChild(li);
+  }
+  $('taskEmpty').hidden = T.tasks.length > 0;
+}
+function setDays(arr) { for (const b of $('tDays').children) b.setAttribute('aria-pressed', String(arr.includes(+b.dataset.d))); }
+const getDays = () => [...$('tDays').children].filter(b => b.getAttribute('aria-pressed') === 'true').map(b => +b.dataset.d).sort();
+function syncRepeatFields() {
+  const r = $('tRepeat').value;
+  $('tEveryRow').hidden = !['daily', 'weekly', 'monthly', 'yearly'].includes(r);
+  const unit = { daily: 'day', weekly: 'week', monthly: 'month', yearly: 'year' }[r] || '';
+  setText($('tEveryUnit'), unit && (parseInt($('tEvery').value, 10) || 1) !== 1 ? unit + 's' : unit);
+  $('tDaysRow').hidden = r !== 'weekly';
+  setText($('tStartLabel'), r === 'once' ? 'Date' : 'Starts');
+}
+function showTaskForm(t, show) {
+  $('taskForm').hidden = !show;
+  $('taskListWrap').hidden = show;
+  $('tFormMsg').textContent = '';
+  if (!show) { T.editing = null; return; }
+  T.editing = t ? t.id : null;
+  setText($('taskFormTitle'), t ? 'Edit task' : 'New task');
+  $('tName').value = t ? t.name : '';
+  $('tTime').value = t ? tPad(Math.floor(t.time / 60)) + ':' + tPad(t.time % 60) : '09:00';
+  $('tStart').value = t ? t.start : ymd(new Date());
+  $('tRepeat').value = t ? t.repeat : 'weekdays';
+  $('tEvery').value = t ? (t.every || 1) : 1;
+  const sd = t ? parseYmd(t.start) : new Date();
+  setDays(t && t.days && t.days.length ? t.days : [sd ? sd.getDay() : 1]);
+  $('tDelete').hidden = !t;
+  syncRepeatFields();
+  $('tName').focus();
+}
+function saveTaskForm() {
+  const name = $('tName').value.trim(), tm = /^(\d{1,2}):(\d{2})/.exec($('tTime').value), start = parseTaskDate($('tStart').value);
+  if (!name || !tm || !start) { setText($('tFormMsg'), 'Add a name, a time and a date.'); return; }
+  const repeat = $('tRepeat').value;
+  const data = { name: name.slice(0, 80), time: +tm[1] * 60 + +tm[2], start, repeat,
+                 every: Math.min(99, Math.max(1, parseInt($('tEvery').value, 10) || 1)),
+                 days: repeat === 'weekly' ? getDays() : [] };
+  if (repeat === 'weekly' && !data.days.length) data.days = [parseYmd(start).getDay()];
+  let t;
+  if (T.editing && (t = T.tasks.find(x => x.id === T.editing))) {
+    T.undo = { id: t.id, before: { ...t } };
+    Object.assign(t, data, { snooze: 0 });
+    if (parseYmd(t.done) && dayNum(parseYmd(t.done)) < dayNum(parseYmd(start))) t.done = '';
+  } else {
+    t = Object.assign({ id: 'k' + uid(), done: '', snooze: 0 }, data);
+    T.tasks.push(t);
+    T.undo = { id: t.id, added: true };
+  }
+  // A repeating task doesn't go off the moment it's saved for times already past: start with the next one.
+  const now = Date.now(), st = taskState(t, now);
+  if (t.repeat !== 'once' && isDue(st)) t.done = ymd(st.date);
+  showTaskForm(null, false);
+  tasksChanged();
+  const nx = T.state[t.id];
+  taskNote('Saved ' + t.name + '. ' + (nx && nx.kind !== 'finished' ? 'Next: ' + stateLabel(t, nx, now).replace(/^Today /, 'today ') + '.' : ''), true);
+}
+
+/* ---- events ---- */
+$('tasksBtn').onclick = () => { wake(); openTasks(); };
+$('tasksClose').onclick = () => { $('tasksPanel').hidden = true; };
+$('taskNew').onclick = () => showTaskForm(null, true);
+$('tCancel').onclick = () => showTaskForm(null, false);
+$('tDelete').onclick = () => { const id = T.editing; showTaskForm(null, false); if (id) deleteTask(id); };
+$('tRepeat').onchange = syncRepeatFields;
+$('tEvery').oninput = syncRepeatFields;
+$('tDays').onclick = e => { const b = e.target.closest('button'); if (b) b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true')); };
+$('taskForm').addEventListener('submit', e => { e.preventDefault(); saveTaskForm(); });
+$('taskList').onclick = e => {
+  const b = e.target.closest('button'), li = e.target.closest('.trow');
+  if (!b || !li) return;
+  if (b.dataset.act === 'edit') showTaskForm(T.tasks.find(x => x.id === li.dataset.id), true);
+  else if (b.dataset.act === 'done') taskAct(li.dataset.id, 'done');
+};
+$('tcList').onclick = e => {
+  const b = e.target.closest('button'), div = e.target.closest('.tc');
+  if (!b || !div) return;
+  if (b.dataset.open === 'tasks') openTasks();
+  taskAct(div.dataset.id, b.dataset.act, +(b.dataset.m || 0));
+};
+$('tcHide').onclick = () => { taskCardHidden = true; stopRing('task'); renderTaskCard(Date.now()); };
+
+/* ---- start: local copy first, then the file if the last save was confirmed ---- */
+loadTasksLocal();
+computeTasks(Date.now());
+function startTasks() {
+  readSibling(dataFile('pie-tasks.csv')).then(buf => {
+    if (buf && T.synced) {
+      const fromFile = tasksFromRows(parseDelimited(decodeText(buf)), () => 'k' + uid());
+      if (fromFile) { T.tasks = fromFile; saveTasksLocal(); }
+    }
+    T.loaded = true;
+    computeTasks(Date.now());
+    // Always send at launch: the script may have started with empty working files (a new PC, a moved folder).
+    if (T.tasks.length || T.sentSig || !T.synced) sendTasks();
+    renderBadge();
+    checkTaskAlarms(Date.now());
+  });
+}
+
+/* ---------- events ---------- */
+addEventListener('pointerdown', wake, true);
+addEventListener('keydown', wake, true);
+$('open').onclick = () => { openPanel(); $('add').focus(); };
+$('empty').onclick = () => { openPanel(); $('add').focus(); };
+$('close').onclick = closePanel;
+$('addBtn').onclick = () => addFromText($('add').value);
+$('add').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); addFromText($('add').value); }
+});
+$('fileBtn').onclick = () => $('file').click();
+$('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); };
+$('tlist').onclick = e => { const b = e.target.closest('button'); if (b) removeTimer(b.dataset.id); };
+$('lead').onchange = e => { S.lead = +e.target.value; S.used = S.used || S.timers.some(t => !t.demo); save(); dirty = true; refresh(); };
+$('clear').onclick = () => { for (const id of [...ringing.keys()]) stopRing(id); S.timers = []; S.pin = null; S.used = true; save(); dirty = true; $('msg').textContent = 'Cleared.'; refresh(); };
+$('rows').onclick = e => {
+  const b = e.target.closest('.row'); if (!b) return;
+  S.pin = S.pin === b.dataset.id ? null : b.dataset.id;
+  tick();
+};
+$('unpin').onclick = () => { S.pin = null; tick(); };
+$('dial').onclick = () => {
+  const now = Date.now(), sorted = S.timers.slice().sort(byTarget);
+  const f = (S.pin && sorted.find(t => t.id === S.pin)) || autoFocus(sorted, now);
+  if (f && now >= targetOf(f)) removeTimer(f.id);
+};
+$('sound').onclick = () => {
+  S.sound = !S.sound; $('sound').setAttribute('aria-pressed', String(S.sound)); save();
+  if (S.sound) { wake(); setTimeout(() => chime(1), 60); }
+  else for (const id of [...ringing.keys()]) stopRing(id);
+};
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) loadFile(f); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+
+/* ---------- start ---------- */
+load();
+// Title row and bars match the dial: the SVG draws its outer tick ring at 94% of the square it fits in.
+(function fitBars() {
+  const dial = $('dial'), parts = [$('top'), $('bars')];
+  const fit = () => {
+    const r = dial.getBoundingClientRect();
+    const w = Math.floor(Math.min(r.width, r.height) * 0.94) + 'px';
+    for (const el of parts) if (el.style.width !== w) el.style.width = w;
+  };
+  fit();
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(dial);
+  else addEventListener('resize', fit);
+})();
+$('sound').setAttribute('aria-pressed', String(S.sound));
+tick();
+// On launch, take the day's meetings from meetings.csv beside this page. No file (or no access): carry on as normal.
+readSibling(dataFile('meetings.csv')).then(buf => {
+  if (!buf) return;
+  addRows(parseDelimited(decodeText(buf)), { file: true });
+  refresh();
+});
+startTasks();
+// Heartbeat from a worker so the chime stays on time when the window is covered; plain interval as fallback.
+(function beat() {
+  let fallback = 0;
+  const plain = () => { if (!fallback) fallback = setInterval(tick, 250); };
+  try {
+    const w = new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),250)'], { type: 'text/javascript' })));
+    w.onmessage = tick;
+    w.onerror = () => { try { w.terminate(); } catch (e) {} plain(); };
+  } catch (e) { plain(); }
+})();
+})();
+</script>
+</body>
+</html>

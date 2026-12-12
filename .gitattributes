@@ -1,0 +1,5 @@
+# Keep files byte-for-byte as committed (the script and CSVs use Windows line endings)
+* -text
+*.png binary
+*.ico binary
+*.lnk binary
