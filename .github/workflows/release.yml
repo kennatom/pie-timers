@@ -1,15 +1,15 @@
 name: Release
 
-# Push a version tag (for example v1.0.1) to build PieTimers.zip and publish it as a release.
+# When a release is published on GitHub, build PieTimers.zip from that tag and attach it to the release.
 on:
-  push:
-    tags: ['v*']
+  release:
+    types: [published]
 
 permissions:
   contents: write
 
 jobs:
-  release:
+  attach-zip:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -17,10 +17,8 @@ jobs:
       - name: Build PieTimers.zip
         run: zip -X -r PieTimers.zip "Pie Timers.lnk" meetings.csv README.md LICENSE app
 
-      - name: Publish the release
+      - name: Attach it to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" PieTimers.zip \
-            --title "Pie Timers ${GITHUB_REF_NAME#v}" \
-            --notes-file .github/release-notes.md
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" PieTimers.zip --clobber
