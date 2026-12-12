@@ -1,0 +1,26 @@
+name: Release
+
+# Push a version tag (for example v1.0.1) to build PieTimers.zip and publish it as a release.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build PieTimers.zip
+        run: zip -X -r PieTimers.zip "Pie Timers.lnk" meetings.csv README.md LICENSE app
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" PieTimers.zip \
+            --title "Pie Timers ${GITHUB_REF_NAME#v}" \
+            --notes-file .github/release-notes.md
