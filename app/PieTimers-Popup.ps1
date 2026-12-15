@@ -11,7 +11,7 @@
   save in the timer window, using whichever is newer. When you click Done, the page puts its list
   in its window title for a moment; this script reads it, writes pie-timers-list.csv, and confirms
   in pie-timers-ack.txt. The page reads that list back at launch to restore the timers you
-  typed, in case Edge has cleared its own storage. When a meeting is due, it pops up a Windows
+  typed and keep deleted ones deleted, in case Edge has cleared its own storage. When a meeting is due, it pops up a Windows
   message box (msg.exe) that stays on screen until you click OK.
   Tasks: the page hands over its repeating tasks the same way. This script saves them in
   pie-tasks.csv, keeps today's alerts in pie-task-alerts.csv, and pops up when a task is due and
@@ -236,8 +236,12 @@ function Get-Meetings([string]$Path) {
             for ($i = 0; $i -lt $cells.Count; $i++) { if ($cells[$i].Trim() -eq 'AlertMinutesBefore') { $leadCol = $i } }
             if ($leadCol -ge 0) { for ($i = 0; $i -lt $cells.Count; $i++) { if ($cells[$i].Trim() -eq 'Source') { $srcCol = $i } } }
         }
-        # the saved list's Source column (typed/file) isn't part of the meeting
-        if ($srcCol -ge 0 -and $cells.Count -gt $srcCol) { $cells[$srcCol] = '' }
+        # the saved list's Source column (typed/file/removed) isn't part of the meeting;
+        # removed rows are timers deleted in the timer window, so they never alert
+        if ($srcCol -ge 0 -and $cells.Count -gt $srcCol) {
+            if ($cells[$srcCol].Trim() -eq 'removed') { continue }
+            $cells[$srcCol] = ''
+        }
         $m = Get-RowMeeting $cells $now
         if ($null -eq $m -or $seen.ContainsKey($m.Key)) { continue }
         if ($leadCol -ge 0 -and $cells.Count -gt $leadCol -and $cells[$leadCol] -match '^\s*\d+\s*$') {
@@ -370,7 +374,7 @@ function Invoke-TaskAlerts([datetime]$Now) {
 }
 
 # ---------------------------------------------------------------- -List and -Test
-$ScriptVersion = 'v1.12'
+$ScriptVersion = 'v1.13'
 if ($List -or $Test) { Write-Host ('Pie Timers pop-up script {0} (msg version)' -f $ScriptVersion) }
 if ($List) {
     Write-Host ('Data folder:   {0}' -f $DataFolder)
@@ -490,10 +494,12 @@ function Read-Handoff {
     return @{ Kind = $kind; Id = $rest.Substring(0, $j); Rows = $rest.Substring($j + 1) }
 }
 
-# Source says where each timer came from: typed (in the timer window) or file. The page reads this
-# list back at launch and restores typed timers that Edge has forgotten.
+# Source says where each timer came from: typed (in the timer window) or file, or removed for a
+# timer you deleted (it never alerts). The page reads this list back at launch to restore typed
+# timers and keep deleted ones deleted, in case Edge has cleared its own storage.
 function Save-Handoff($h) {
     $lines = @('Subject,Start,AlertMinutesBefore,Source')
+    $count = 0
     foreach ($r in ($h.Rows -split ';')) {
         if (-not $r) { continue }
         $f = $r -split '\|'
@@ -507,12 +513,14 @@ function Save-Handoff($h) {
         if ($f.Count -ge 4) {
             if ($f[3] -eq 't') { $src = 'typed' }
             elseif ($f[3] -eq 'f') { $src = 'file' }
+            elseif ($f[3] -eq 'r') { $src = 'removed' }
         }
+        if ($src -ne 'removed') { $count++ }
         $lines += ('"{0}",{1},{2},{3}' -f $name.Replace('"', '""'), $start, $lead, $src)
     }
     Set-Content -LiteralPath $ListPath -Value $lines -Encoding UTF8
     Set-Content -LiteralPath $AckPath -Value $h.Id -Encoding ASCII
-    Write-Log ('Saved {0} timer(s) from the timer page to {1}' -f ($lines.Count - 1), $ListPath)
+    Write-Log ('Saved {0} timer(s) from the timer page to {1}' -f $count, $ListPath)
 }
 
 # Is the timer window open? Checks the Edge process we already know about first, and only

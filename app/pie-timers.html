@@ -217,7 +217,7 @@ button{cursor:pointer}
       <button class="btn" id="fileBtn" type="button">Load Excel or CSV</button>
       <input type="file" id="file" accept=".xlsx,.xlsm,.csv,.tsv,.txt" hidden>
     </div>
-    <p class="hint">A file replaces the timers from the last file; ones you typed stay. You can also drop a file on the window. On launch, meetings.csv in the timer folder loads automatically. Done passes your list to the pop-up alerts.</p>
+    <p class="hint">A file replaces the timers from the last file; ones you typed stay. You can also drop a file on the window. On launch, meetings.csv in the timer folder loads automatically, minus any meetings you deleted. Changes go to the pop-up alerts as you make them.</p>
     <p id="msg" role="status"></p>
     <ul class="tlist" id="tlist"></ul>
     <div class="set">
@@ -232,7 +232,7 @@ button{cursor:pointer}
       </select>
     </div>
     <div class="btns"><button class="btn" id="clear" type="button">Clear all</button></div>
-    <p class="hint">Pie Timers build 2026-12-15b</p>
+    <p class="hint">Pie Timers build 2026-12-15c</p>
   </section>
 
   <section class="panel" id="tasksPanel" aria-label="Tasks" hidden>
@@ -561,6 +561,10 @@ function addRows(rows, opts = {}) {
     if (!r) { bad.push(cells.filter(c => typeof c === 'string').join(' ').trim()); continue; }
     if (r.passed) { passed++; continue; }
     const t = r.timer;
+    if (S.gone.includes(goneKey(t))) {
+      if (opts.launch) continue;                          // you deleted it: meetings.csv doesn't bring it back
+      S.gone = S.gone.filter(k => k !== goneKey(t));      // added again on purpose
+    }
     if (t.kind === 'at' && keep.concat(added).some(k => k.kind === 'at' && k.start === t.start && k.name === t.name)) { dupes++; continue; }
     if (opts.file) t.src = 'file';
     added.push(t);
@@ -582,6 +586,7 @@ function addFromText(text) {
   const rows = text.split(/\r?\n/).filter(l => l.trim()).map(l => l.includes('\t') ? l.split('\t') : [l]);
   if (!rows.length) return;
   const r = addRows(rows);
+  if (r.added) saveSoon();
   report(r);
   if (r.added) $('add').value = r.bad.join('\n');
   refresh();
@@ -593,7 +598,9 @@ async function loadFile(file) {
     if (/\.xls[xm]$/i.test(file.name)) rows = await readXlsx(await file.arrayBuffer());
     else if (/\.xls$/i.test(file.name)) throw new Error('Old .xls files are not supported. Save it as .xlsx or CSV.');
     else rows = parseDelimited(decodeText(await file.arrayBuffer()));
-    report(addRows(rows, { file: true }), file.name);
+    const r = addRows(rows, { file: true });
+    report(r, file.name);
+    saveSoon();
   } catch (e) {
     $('msg').textContent = 'Could not read ' + file.name + '. ' + (e && e.message || '');
   }
@@ -802,18 +809,27 @@ function renderList() {
 function openPanel() { if ($('panel').hidden) dirty = retrySave; $('panel').hidden = false; $('lead').value = String(S.lead); renderList(); }
 function closePanel() {
   $('panel').hidden = true; $('msg').textContent = '';
-  if (dirty) { dirty = false; exportList(); }
+  if (dirty) { dirty = false; clearTimeout(saveSoonTimer); exportList(); }
 }
-// Typed timers you remove are remembered (until an hour after they'd have started) so the saved
-// list can't bring them back if it's out of date.
+// Hand the list to the script a second after a change, so closing the window right after an edit
+// doesn't lose it.
+let saveSoonTimer = 0;
+function saveSoon() {
+  dirty = true;
+  clearTimeout(saveSoonTimer);
+  saveSoonTimer = setTimeout(() => { if (dirty) { dirty = false; exportList(); } }, 1000);
+}
+// Timers you delete are remembered until an hour after they'd have started, so neither meetings.csv
+// nor the saved list brings them back. They also go in the saved list, in case Edge clears its storage.
 const goneKey = t => Math.floor(t.start / 1000) + '|' + t.name.slice(0, 80);
-function forget(list) { for (const t of list) if (!t.demo && t.src !== 'file') S.gone.push(goneKey(t)); }
+function forget(list) { for (const t of list) if (!t.demo && !S.gone.includes(goneKey(t))) S.gone.push(goneKey(t)); }
+const pruneGone = now => { S.gone = S.gone.filter(k => +k.split('|')[0] * 1000 > now - HOUR); };
 function removeTimer(id) {
   stopRing(id);
   forget(S.timers.filter(t => t.id === id));
   S.timers = S.timers.filter(t => t.id !== id);
   if (S.pin === id) S.pin = null;
-  S.used = true; save(); dirty = true; refresh();
+  S.used = true; save(); saveSoon(); refresh();
 }
 
 /* ---------- handing the list to the pop-up script ----------
@@ -822,8 +838,9 @@ function removeTimer(id) {
    reads the title, writes pie-timers-list.csv itself, and confirms in pie-timers-ack.txt, which the
    page reads back the same way it reads meetings.csv.
    Title format: "Saving timers... #PTL1#<id>#name|yyyyMMddHHmmss|lead|source;name|...",
-   source t (typed in) or f (from a file). The script keeps it in the list's Source column so the
-   page can bring typed timers back at launch if Edge has forgotten them.
+   source t (typed in), f (from a file) or r (deleted: no alert, and don't bring it back).
+   The script keeps it in the list's Source column so the page can restore typed timers and
+   deletions at launch if Edge has forgotten them.
    In names, % # | ; are escaped as %25 %23 %7C %3B. */
 let dirty = false;
 let retrySave = false;   // the last hand-off wasn't confirmed: the next Done tries again
@@ -866,44 +883,53 @@ function pollAck() {
     else setTimeout(pollAck, 1000);
   });
 }
-function exportList() {
-  saveMsg('Saving the list for the pop-up alerts...');
+function exportList(quiet) {
+  if (!quiet) saveMsg('Saving the list for the pop-up alerts...');
   queueHandoff('list', id => {
+    pruneGone(Date.now());
     const rows = S.timers.filter(t => !t.demo).sort(byTarget)
-      .map(t => [escField(t.name.slice(0, 80)), compactStamp(t.start), t.kind === 'at' ? S.lead : 0, t.src === 'file' ? 'f' : 't'].join('|'));
+      .map(t => [escField(t.name.slice(0, 80)), compactStamp(t.start), t.kind === 'at' ? S.lead : 0, t.src === 'file' ? 'f' : 't'].join('|'))
+      .concat(S.gone.map(k => { const i = k.indexOf('|');
+        return [escField(k.slice(i + 1)), compactStamp(+k.slice(0, i) * 1000), 0, 'r'].join('|'); }));
     return 'Saving timers... #PTL1#' + id + '#' + rows.join(';');
-  }, () => { retrySave = false; saveMsg('Saved for the pop-up alerts.'); },
+  }, () => { retrySave = false; if (!quiet) saveMsg('Saved for the pop-up alerts.'); },
      () => { retrySave = true;
-       saveMsg('The pop-up script did not pick up the list. Is it running? Start it with your Pie Timers shortcut, then click + and Done again.', true); });
+       if (!quiet) saveMsg('The pop-up script did not pick up the list. Is it running? Start it with your Pie Timers shortcut, then click + and Done again.', true); });
 }
 
-/* The script's saved list: Subject,Start,AlertMinutesBefore,Source (Start is yyyy-MM-dd HH:mm:ss).
-   Lists saved by script v1.11 or older have no Source column, so nothing is restored from them. */
-function restoreTyped(rows) {
+/* The script's saved list: Subject,Start,AlertMinutesBefore,Source (Start is yyyy-MM-dd HH:mm:ss,
+   Source typed, file or removed). Lists saved by script v1.11 or older have no Source column, so
+   nothing is taken from them. */
+function readSavedList(rows) {
   const head = (rows[0] || []).map(c => String(c || '').trim().toLowerCase());
   const col = n => head.indexOf(n);
   const ci = { name: col('subject'), start: col('start'), lead: col('alertminutesbefore'), src: col('source') };
-  if (ci.name < 0 || ci.start < 0 || ci.src < 0) return;
-  const now = Date.now(), sec = ms => Math.floor(ms / 1000), added = [], leads = {};
+  if (ci.name < 0 || ci.start < 0 || ci.src < 0) return null;
+  const now = Date.now(), out = { typed: [], removed: [], lead: 0 }, leads = {};
   for (const r of rows.slice(1)) {
     const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(String(r[ci.start] || '').trim());
     const name = String(r[ci.name] || '').trim(), lead = parseInt(r[ci.lead], 10) || 0;
+    const src = String(r[ci.src] || '').trim().toLowerCase();
     if (!m || !name) continue;
-    if (lead > 0) leads[lead] = (leads[lead] || 0) + 1;
-    if (String(r[ci.src] || '').trim().toLowerCase() !== 'typed') continue;
     const t = { id: uid(), name, start: new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime(),
                 kind: lead > 0 ? 'at' : 'in', created: now };
-    if (S.gone.includes(goneKey(t))) continue;
-    if (S.timers.some(k => k.name.slice(0, 80) === t.name && sec(k.start) === sec(t.start))) continue;
-    added.push(t);
+    if (src === 'removed') { out.removed.push(goneKey(t)); continue; }
+    if (lead > 0) leads[lead] = (leads[lead] || 0) + 1;
+    if (src === 'typed') out.typed.push(t);
   }
-  // Edge forgot everything: take the alert lead time from the list too.
-  if (S.fresh) { const best = Object.keys(leads).sort((a, b) => leads[b] - leads[a])[0]; if (best) S.lead = +best; }
-  const keep = added.filter(t => targetOf(t) > now);
+  out.lead = +(Object.keys(leads).sort((a, b) => leads[b] - leads[a])[0] || 0);
+  return out;
+}
+// Typed timers that Edge forgot come back from the saved list (unless you deleted them).
+function restoreTyped(saved) {
+  const now = Date.now(), sec = ms => Math.floor(ms / 1000);
+  if (S.fresh && saved.lead) S.lead = saved.lead;   // Edge forgot everything: take the lead time from the list too
+  const keep = saved.typed.filter(t => !S.gone.includes(goneKey(t)) && targetOf(t) > now
+    && !S.timers.some(k => k.name.slice(0, 80) === t.name && sec(k.start) === sec(t.start)));
   if (!keep.length && !S.fresh) return;
   S.timers = S.timers.filter(t => !t.demo).concat(keep);
   S.used = true;
-  save(); refresh();
+  save();
   if (!$('panel').hidden) $('lead').value = String(S.lead);
 }
 
@@ -1419,8 +1445,8 @@ $('add').addEventListener('keydown', e => {
 $('fileBtn').onclick = () => $('file').click();
 $('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); };
 $('tlist').onclick = e => { const b = e.target.closest('button'); if (b) removeTimer(b.dataset.id); };
-$('lead').onchange = e => { S.lead = +e.target.value; S.used = S.used || S.timers.some(t => !t.demo); save(); dirty = true; refresh(); };
-$('clear').onclick = () => { for (const id of [...ringing.keys()]) stopRing(id); forget(S.timers); S.timers = []; S.pin = null; S.used = true; save(); dirty = true; $('msg').textContent = 'Cleared.'; refresh(); };
+$('lead').onchange = e => { S.lead = +e.target.value; S.used = S.used || S.timers.some(t => !t.demo); save(); saveSoon(); refresh(); };
+$('clear').onclick = () => { for (const id of [...ringing.keys()]) stopRing(id); forget(S.timers); S.timers = []; S.pin = null; S.used = true; save(); saveSoon(); $('msg').textContent = 'Cleared.'; refresh(); };
 $('rows').onclick = e => {
   const b = e.target.closest('.row'); if (!b) return;
   S.pin = S.pin === b.dataset.id ? null : b.dataset.id;
@@ -1457,12 +1483,18 @@ load();
 })();
 $('sound').setAttribute('aria-pressed', String(S.sound));
 tick();
-// On launch, take the day's meetings from meetings.csv beside this page. No file (or no access): carry on as normal.
-// Then bring back typed timers from the list last saved for the pop-up alerts, in case Edge cleared its storage.
-readSibling(dataFile('meetings.csv')).then(buf => {
-  if (buf) { addRows(parseDelimited(decodeText(buf)), { file: true }); refresh(); }
-  return readSibling(stateFile('pie-timers-list.csv'));
-}).then(buf => { if (buf) restoreTyped(parseDelimited(decodeText(buf))); });
+// On launch: deletions from the list last saved for the pop-up alerts, then the day's meetings from
+// meetings.csv beside this page (skipping ones you deleted), then typed timers Edge may have forgotten.
+// Missing files (or no access): carry on as normal. Then hand the result to the script, quietly.
+Promise.all([readSibling(stateFile('pie-timers-list.csv')), readSibling(dataFile('meetings.csv'))]).then(([lbuf, mbuf]) => {
+  const saved = lbuf ? readSavedList(parseDelimited(decodeText(lbuf))) : null;
+  if (saved) for (const k of saved.removed) if (!S.gone.includes(k)) S.gone.push(k);
+  pruneGone(Date.now());
+  if (mbuf) addRows(parseDelimited(decodeText(mbuf)), { file: true, launch: true });
+  if (saved) restoreTyped(saved);
+  refresh();
+  if (dirty || saved) { dirty = false; exportList(true); }
+});
 startTasks();
 // Heartbeat from a worker so the chime stays on time when the window is covered; plain interval as fallback.
 (function beat() {
