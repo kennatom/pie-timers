@@ -285,7 +285,7 @@ Some details, mostly for IT:
 | `app\PieTimers-Popup.ps1` | The background script that opens the timer window and shows pop-up alerts |
 | `app\PieTimers.ico` | Icon for the shortcut |
 
-Versions: timer window build 2026-12-11e, pop-up script v1.11.
+Versions: timer window build 2026-12-15a, pop-up script v1.11.
 
 ## License
 
