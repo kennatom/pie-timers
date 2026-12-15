@@ -232,7 +232,7 @@ button{cursor:pointer}
       </select>
     </div>
     <div class="btns"><button class="btn" id="clear" type="button">Clear all</button></div>
-    <p class="hint">Pie Timers build 2026-12-15a</p>
+    <p class="hint">Pie Timers build 2026-12-15b</p>
   </section>
 
   <section class="panel" id="tasksPanel" aria-label="Tasks" hidden>
@@ -287,7 +287,7 @@ button{cursor:pointer}
 'use strict';
 const HOUR = 3600e3, MIN = 60e3, KEY = 'pie-timers-v1';
 const $ = id => document.getElementById(id);
-const S = { timers: [], lead: 2, sound: true, pin: null, used: false };
+const S = { timers: [], lead: 2, sound: true, pin: null, used: false, gone: [], fresh: false };
 let seq = 0;
 const uid = () => Date.now().toString(36) + (seq++).toString(36);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -308,6 +308,8 @@ function load() {
   let d = null;
   try { d = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) {}
   const now = Date.now();
+  S.fresh = !d;
+  if (d && Array.isArray(d.gone)) S.gone = d.gone.filter(k => typeof k === 'string' && +k.split('|')[0] * 1000 > now - HOUR);
   if (d && d.used) {
     S.used = true;
     S.lead = Number.isFinite(d.lead) ? d.lead : 2;
@@ -323,7 +325,7 @@ function load() {
 function save() {
   try {
     localStorage.setItem(KEY, JSON.stringify({ used: S.used, lead: S.lead, sound: S.sound,
-      timers: S.timers.filter(t => !t.demo) }));
+      timers: S.timers.filter(t => !t.demo), gone: S.gone }));
   } catch (e) {}
 }
 
@@ -802,8 +804,13 @@ function closePanel() {
   $('panel').hidden = true; $('msg').textContent = '';
   if (dirty) { dirty = false; exportList(); }
 }
+// Typed timers you remove are remembered (until an hour after they'd have started) so the saved
+// list can't bring them back if it's out of date.
+const goneKey = t => Math.floor(t.start / 1000) + '|' + t.name.slice(0, 80);
+function forget(list) { for (const t of list) if (!t.demo && t.src !== 'file') S.gone.push(goneKey(t)); }
 function removeTimer(id) {
   stopRing(id);
+  forget(S.timers.filter(t => t.id === id));
   S.timers = S.timers.filter(t => t.id !== id);
   if (S.pin === id) S.pin = null;
   S.used = true; save(); dirty = true; refresh();
@@ -814,7 +821,9 @@ function removeTimer(id) {
    blocked). So on Done the page puts the list in its window title for a moment. PieTimers-Popup.ps1
    reads the title, writes pie-timers-list.csv itself, and confirms in pie-timers-ack.txt, which the
    page reads back the same way it reads meetings.csv.
-   Title format: "Saving timers... #PTL1#<id>#name|yyyyMMddHHmmss|lead;name|...".
+   Title format: "Saving timers... #PTL1#<id>#name|yyyyMMddHHmmss|lead|source;name|...",
+   source t (typed in) or f (from a file). The script keeps it in the list's Source column so the
+   page can bring typed timers back at launch if Edge has forgotten them.
    In names, % # | ; are escaped as %25 %23 %7C %3B. */
 let dirty = false;
 let retrySave = false;   // the last hand-off wasn't confirmed: the next Done tries again
@@ -861,11 +870,41 @@ function exportList() {
   saveMsg('Saving the list for the pop-up alerts...');
   queueHandoff('list', id => {
     const rows = S.timers.filter(t => !t.demo).sort(byTarget)
-      .map(t => [escField(t.name.slice(0, 80)), compactStamp(t.start), t.kind === 'at' ? S.lead : 0].join('|'));
+      .map(t => [escField(t.name.slice(0, 80)), compactStamp(t.start), t.kind === 'at' ? S.lead : 0, t.src === 'file' ? 'f' : 't'].join('|'));
     return 'Saving timers... #PTL1#' + id + '#' + rows.join(';');
   }, () => { retrySave = false; saveMsg('Saved for the pop-up alerts.'); },
      () => { retrySave = true;
        saveMsg('The pop-up script did not pick up the list. Is it running? Start it with your Pie Timers shortcut, then click + and Done again.', true); });
+}
+
+/* The script's saved list: Subject,Start,AlertMinutesBefore,Source (Start is yyyy-MM-dd HH:mm:ss).
+   Lists saved by script v1.11 or older have no Source column, so nothing is restored from them. */
+function restoreTyped(rows) {
+  const head = (rows[0] || []).map(c => String(c || '').trim().toLowerCase());
+  const col = n => head.indexOf(n);
+  const ci = { name: col('subject'), start: col('start'), lead: col('alertminutesbefore'), src: col('source') };
+  if (ci.name < 0 || ci.start < 0 || ci.src < 0) return;
+  const now = Date.now(), sec = ms => Math.floor(ms / 1000), added = [], leads = {};
+  for (const r of rows.slice(1)) {
+    const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(String(r[ci.start] || '').trim());
+    const name = String(r[ci.name] || '').trim(), lead = parseInt(r[ci.lead], 10) || 0;
+    if (!m || !name) continue;
+    if (lead > 0) leads[lead] = (leads[lead] || 0) + 1;
+    if (String(r[ci.src] || '').trim().toLowerCase() !== 'typed') continue;
+    const t = { id: uid(), name, start: new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime(),
+                kind: lead > 0 ? 'at' : 'in', created: now };
+    if (S.gone.includes(goneKey(t))) continue;
+    if (S.timers.some(k => k.name.slice(0, 80) === t.name && sec(k.start) === sec(t.start))) continue;
+    added.push(t);
+  }
+  // Edge forgot everything: take the alert lead time from the list too.
+  if (S.fresh) { const best = Object.keys(leads).sort((a, b) => leads[b] - leads[a])[0]; if (best) S.lead = +best; }
+  const keep = added.filter(t => targetOf(t) > now);
+  if (!keep.length && !S.fresh) return;
+  S.timers = S.timers.filter(t => !t.demo).concat(keep);
+  S.used = true;
+  save(); refresh();
+  if (!$('panel').hidden) $('lead').value = String(S.lead);
 }
 
 /* ---------- tasks: scheduling (pure functions, no page access) ---------- */
@@ -1381,7 +1420,7 @@ $('fileBtn').onclick = () => $('file').click();
 $('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); };
 $('tlist').onclick = e => { const b = e.target.closest('button'); if (b) removeTimer(b.dataset.id); };
 $('lead').onchange = e => { S.lead = +e.target.value; S.used = S.used || S.timers.some(t => !t.demo); save(); dirty = true; refresh(); };
-$('clear').onclick = () => { for (const id of [...ringing.keys()]) stopRing(id); S.timers = []; S.pin = null; S.used = true; save(); dirty = true; $('msg').textContent = 'Cleared.'; refresh(); };
+$('clear').onclick = () => { for (const id of [...ringing.keys()]) stopRing(id); forget(S.timers); S.timers = []; S.pin = null; S.used = true; save(); dirty = true; $('msg').textContent = 'Cleared.'; refresh(); };
 $('rows').onclick = e => {
   const b = e.target.closest('.row'); if (!b) return;
   S.pin = S.pin === b.dataset.id ? null : b.dataset.id;
@@ -1419,11 +1458,11 @@ load();
 $('sound').setAttribute('aria-pressed', String(S.sound));
 tick();
 // On launch, take the day's meetings from meetings.csv beside this page. No file (or no access): carry on as normal.
+// Then bring back typed timers from the list last saved for the pop-up alerts, in case Edge cleared its storage.
 readSibling(dataFile('meetings.csv')).then(buf => {
-  if (!buf) return;
-  addRows(parseDelimited(decodeText(buf)), { file: true });
-  refresh();
-});
+  if (buf) { addRows(parseDelimited(decodeText(buf)), { file: true }); refresh(); }
+  return readSibling(stateFile('pie-timers-list.csv'));
+}).then(buf => { if (buf) restoreTyped(parseDelimited(decodeText(buf))); });
 startTasks();
 // Heartbeat from a worker so the chime stays on time when the window is covered; plain interval as fallback.
 (function beat() {

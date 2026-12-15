@@ -261,7 +261,7 @@ meetings.csv ─────────────┬────────�
 Some details, mostly for IT:
 
 - **Separate Edge profile:** the timer window runs in its own Edge profile at `%LOCALAPPDATA%\PieTimers`, started with `--allow-file-access-from-files` so the page can read `meetings.csv`, `pie-tasks.csv` and the script's confirmations. The setting applies only to that profile, not to your regular Edge. The script tells the page where those files are in the page's address.
-- **Saving your list:** on many work PCs, web pages can't save files. So when you click Done, the page passes your list to the script through its window title, and the script writes `pie-timers-list.csv`. The script uses whichever is newer, `meetings.csv` or your saved list.
+- **Saving your list:** on many work PCs, web pages can't save files. So when you click Done, the page passes your list to the script through its window title, and the script writes `pie-timers-list.csv`. The script uses whichever is newer, `meetings.csv` or your saved list. When the timer window opens, it also reads that list back and restores any upcoming timers you typed in, so they survive even if Edge clears its own storage when it closes (some work PCs are set up that way).
 - **Saving tasks:** tasks travel the same way. The script writes them to `pie-tasks.csv` and keeps today's task alerts in `pie-task-alerts.csv`, so a restarted script still knows what's due. The timer window works out the repeat schedule and resends today's alerts whenever something changes and each new day.
 - **PowerShell restrictions:** the script uses only built-in PowerShell commands and `msg.exe`, so it works in Constrained Language mode. `-ExecutionPolicy Bypass` in the shortcut applies only to this one script.
 - **Where files go:** your data stays in the timer folder in OneDrive, so it's backed up and you can edit it in Excel: `meetings.csv` and `pie-tasks.csv`. The script's working files belong to one PC, so they're kept out of OneDrive, in `%LOCALAPPDATA%\PieTimers\state`: `PieTimers-Popup.log`, `PieTimers-Popup.pid`, `pie-timers-list.csv`, `pie-timers-ack.txt` and `pie-task-alerts.csv`. That keeps OneDrive from syncing them constantly and lets you run Pie Timers on two PCs at once. They're safe to delete while Pie Timers isn't running.
@@ -285,7 +285,7 @@ Some details, mostly for IT:
 | `app\PieTimers-Popup.ps1` | The background script that opens the timer window and shows pop-up alerts |
 | `app\PieTimers.ico` | Icon for the shortcut |
 
-Versions: timer window build 2026-12-15a, pop-up script v1.11.
+Versions: timer window build 2026-12-15b, pop-up script v1.12.
 
 ## License
 
